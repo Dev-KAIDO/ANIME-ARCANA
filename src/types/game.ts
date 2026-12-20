@@ -82,6 +82,27 @@ export interface PillarCollider {
   intact: boolean;
 }
 
+export interface PlatformCollider {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  topY: number;
+  bottomY?: number;
+  wallRunnable?: boolean;
+}
+
+export interface UpdraftZone {
+  id: string;
+  x: number;
+  z: number;
+  baseY: number;
+  radius: number;
+  height: number;
+  boostVy: number;
+}
+
 export interface SpellDefinition {
   id: SpellId;
   setIndex: 0 | 1; // Set A (0) or Set B (1)
@@ -116,6 +137,7 @@ export interface HudSnapshot {
   comboRank: ComboRank;
   comboTimer: number;
   fps: number;
+  isSoftwareGl: boolean;
   cameraMode: CameraMode;
   quality: QualityLevel;
   worldId: WorldId;

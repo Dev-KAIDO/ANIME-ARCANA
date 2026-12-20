@@ -97,6 +97,12 @@ export type NetMessage =
       mode: MultiplayerMode;
     }
   | {
+      type: 'destruct_sync';
+      seq: number;
+      worldId: WorldId;
+      destroyedIds: string[];
+    }
+  | {
       type: 'rematch';
     }
   | {
@@ -115,6 +121,14 @@ export interface PeerMultiplayerCallbacks {
   onMessage: (msg: NetMessage) => void;
   onRttUpdate: (rttMs: number) => void;
 }
+
+const PEER_ICE_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+  ],
+};
 
 export class PeerMultiplayer {
   private peer: Peer | null = null;
@@ -168,6 +182,7 @@ export class PeerMultiplayer {
 
     const peer = new Peer(buildPeerId(this.roomCode), {
       debug: 0,
+      config: PEER_ICE_CONFIG,
     });
     this.peer = peer;
 
@@ -215,7 +230,10 @@ export class PeerMultiplayer {
     this.roomCode = code;
     this.setStatus('connecting', null);
 
-    const peer = new Peer({ debug: 0 });
+    const peer = new Peer({
+      debug: 0,
+      config: PEER_ICE_CONFIG,
+    });
     this.peer = peer;
 
     this.connectTimeout = window.setTimeout(() => {

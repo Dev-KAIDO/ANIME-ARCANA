@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { HandLandmark, SpellId } from '../types/game';
 import { getSpellById } from '../spells/SpellRegistry';
+import type { LoadedModelRig } from './AssetLoader';
 
 function makeGlowSpriteTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -115,16 +116,16 @@ function makeSkinMat(): THREE.MeshPhysicalMaterial {
   return new THREE.MeshPhysicalMaterial({
     map: tex.map,
     bumpMap: tex.bumpMap,
-    bumpScale: 0.006,
-    color: 0xeed0bc,
-    roughness: 0.72,
+    bumpScale: 0.004,
+    color: 0xeac4ae,
+    roughness: 0.62,
     metalness: 0.0,
-    envMapIntensity: 0.28,
-    sheen: 0.24,
-    sheenColor: new THREE.Color(0xeb9e7f),
-    sheenRoughness: 0.78,
-    clearcoat: 0.02,
-    clearcoatRoughness: 0.85,
+    envMapIntensity: 0.24,
+    sheen: 0.18,
+    sheenColor: new THREE.Color(0xe6987b),
+    sheenRoughness: 0.82,
+    clearcoat: 0.01,
+    clearcoatRoughness: 0.9,
   });
 }
 
@@ -166,67 +167,69 @@ function buildSculptedHand(
 ): HandRig {
   const root = new THREE.Group();
 
-  // Tailored dark coat forearm sleeve tapering cleanly into the wrist
-  const sleeveGeo = new THREE.CylinderGeometry(0.046, 0.068, 0.42, 18);
+  // Tailored dark coat forearm sleeve tapering cleanly into a slim wrist
+  const sleeveGeo = new THREE.CylinderGeometry(0.036, 0.056, 0.44, 18);
   const sleeve = new THREE.Mesh(sleeveGeo, sleeveMat);
-  sleeve.rotation.x = Math.PI * 0.46;
-  sleeve.position.set(0, -0.042, 0.235);
+  sleeve.rotation.x = Math.PI * 0.47;
+  sleeve.scale.set(1.06, 1.0, 0.78);
+  sleeve.position.set(0, -0.026, 0.248);
   root.add(sleeve);
 
-  // Subtle folded dark cuff + metallic clasp ring (no harsh thick outline)
-  const cuffGeo = new THREE.TorusGeometry(0.049, 0.0085, 10, 24);
+  // Sleek fitted coat cuff + hairline metallic edge (replaces thick floating bracelets)
+  const cuffGeo = new THREE.CylinderGeometry(0.0375, 0.039, 0.042, 18);
   const cuff = new THREE.Mesh(cuffGeo, sleeveMat);
-  cuff.position.set(0, -0.004, 0.042);
-  cuff.rotation.x = -0.14;
+  cuff.rotation.x = Math.PI * 0.48;
+  cuff.scale.set(1.08, 1.0, 0.76);
+  cuff.position.set(0, -0.004, 0.046);
   root.add(cuff);
 
-  const claspGeo = new THREE.TorusGeometry(0.052, 0.0038, 8, 24);
+  const claspGeo = new THREE.TorusGeometry(0.0385, 0.0018, 6, 24);
   const clasp = new THREE.Mesh(claspGeo, metalMat);
-  clasp.position.set(0, -0.003, 0.046);
-  clasp.rotation.x = -0.14;
+  clasp.position.set(0, -0.003, 0.028);
+  clasp.scale.set(1.08, 0.76, 1.0);
   root.add(clasp);
 
-  const runeBandGeo = new THREE.TorusGeometry(0.053, 0.0028, 8, 24);
+  const runeBandGeo = new THREE.TorusGeometry(0.0395, 0.0014, 6, 24);
   const runeBand = new THREE.Mesh(runeBandGeo, trimMat);
-  runeBand.position.set(0, -0.006, 0.064);
-  runeBand.rotation.x = -0.14;
+  runeBand.position.set(0, -0.004, 0.056);
+  runeBand.scale.set(1.08, 0.76, 1.0);
   root.add(runeBand);
 
-  // Anatomically tapered wrist joining sleeve seamlessly into palm
-  const wristGeo = new THREE.CapsuleGeometry(0.036, 0.038, 8, 16);
+  // Slim anatomically tapered wrist
+  const wristGeo = new THREE.CapsuleGeometry(0.026, 0.034, 8, 16);
   const wrist = new THREE.Mesh(wristGeo, skinMat);
   wrist.rotation.x = Math.PI * 0.48;
-  wrist.scale.set(1.18, 1.0, 0.72);
-  wrist.position.set(0, -0.004, 0.018);
+  wrist.scale.set(1.14, 1.0, 0.56);
+  wrist.position.set(0, -0.003, 0.015);
   root.add(wrist);
 
-  // Sculpted rounded palm (layered beveled organic capsules — zero boxy primitives!)
-  const palmCoreGeo = new THREE.SphereGeometry(0.062, 20, 16);
+  // Slim sculpted palm (40% thinner depth — graceful silhouette, zero puffiness)
+  const palmCoreGeo = new THREE.SphereGeometry(0.056, 20, 16);
   const palmCore = new THREE.Mesh(palmCoreGeo, skinMat);
-  palmCore.scale.set(0.92, 0.34, 1.08);
-  palmCore.position.set(0, 0.004, -0.036);
+  palmCore.scale.set(0.8, 0.21, 1.12);
+  palmCore.position.set(0, 0.003, -0.038);
   root.add(palmCore);
 
-  // Metacarpal arch across knuckle ridge
-  const archGeo = new THREE.CapsuleGeometry(0.019, 0.064, 8, 14);
+  // Subtle metacarpal knuckle ridge
+  const archGeo = new THREE.CapsuleGeometry(0.0115, 0.056, 8, 14);
   const arch = new THREE.Mesh(archGeo, skinMat);
   arch.rotation.z = Math.PI / 2;
-  arch.scale.set(1.0, 1.0, 0.92);
-  arch.position.set(side * 0.004, 0.008, -0.082);
+  arch.scale.set(1.0, 0.85, 0.82);
+  arch.position.set(side * 0.003, 0.005, -0.088);
   root.add(arch);
 
-  // Thenar pad (anatomical fleshy thumb base)
-  const thenarGeo = new THREE.SphereGeometry(0.03, 14, 12);
+  // Restrained thenar pad (thumb base)
+  const thenarGeo = new THREE.SphereGeometry(0.021, 14, 12);
   const thenar = new THREE.Mesh(thenarGeo, skinMat);
-  thenar.scale.set(0.9, 0.65, 1.25);
-  thenar.position.set(-side * 0.036, -0.004, -0.022);
+  thenar.scale.set(0.84, 0.48, 1.32);
+  thenar.position.set(-side * 0.031, -0.003, -0.024);
   root.add(thenar);
 
-  // Hypothenar side ridge
-  const hypoGeo = new THREE.SphereGeometry(0.024, 12, 10);
+  // Sleek hypothenar outer ridge
+  const hypoGeo = new THREE.SphereGeometry(0.016, 12, 10);
   const hypo = new THREE.Mesh(hypoGeo, skinMat);
-  hypo.scale.set(0.75, 0.6, 1.45);
-  hypo.position.set(side * 0.041, -0.003, -0.038);
+  hypo.scale.set(0.68, 0.46, 1.5);
+  hypo.position.set(side * 0.034, -0.002, -0.04);
   root.add(hypo);
 
   disposables.push(
@@ -234,18 +237,18 @@ function buildSculptedHand(
     wristGeo, palmCoreGeo, archGeo, thenarGeo, hypoGeo,
   );
 
-  // 5 slender anatomically tapered 3-segment fingers (graceful natural silhouette)
+  // 5 slender fingers with realistic 1.0 : 0.72 : 0.55 phalanx ratios
   const specs = [
     // Thumb (lower, naturally opposed outward)
-    { x: -side * 0.048, y: -0.008, z: -0.015, l1: 0.038, l2: 0.032, l3: 0.024, r: 0.0114, yaw: side * 0.72 },
-    // Index
-    { x: -side * 0.033, y: 0.008, z: -0.082, l1: 0.043, l2: 0.034, l3: 0.025, r: 0.0096, yaw: side * 0.07 },
-    // Middle
-    { x: -side * 0.009, y: 0.011, z: -0.089, l1: 0.048, l2: 0.037, l3: 0.027, r: 0.0099, yaw: 0.0 },
-    // Ring
-    { x: side * 0.015, y: 0.009, z: -0.084, l1: 0.044, l2: 0.034, l3: 0.025, r: 0.0094, yaw: -side * 0.06 },
-    // Pinky
-    { x: side * 0.038, y: 0.005, z: -0.073, l1: 0.034, l2: 0.027, l3: 0.02, r: 0.0082, yaw: -side * 0.14 },
+    { x: -side * 0.042, y: -0.005, z: -0.018, l1: 0.040, l2: 0.031, l3: 0.023, r: 0.0094, yaw: side * 0.68 },
+    // Index (1.0 : 0.72 : 0.55)
+    { x: -side * 0.029, y: 0.005, z: -0.089, l1: 0.048, l2: 0.035, l3: 0.026, r: 0.0080, yaw: side * 0.08 },
+    // Middle (1.0 : 0.72 : 0.55)
+    { x: -side * 0.008, y: 0.007, z: -0.095, l1: 0.054, l2: 0.039, l3: 0.030, r: 0.0083, yaw: 0.0 },
+    // Ring (1.0 : 0.72 : 0.55)
+    { x: side * 0.013, y: 0.005, z: -0.090, l1: 0.049, l2: 0.035, l3: 0.027, r: 0.0079, yaw: -side * 0.06 },
+    // Pinky (1.0 : 0.72 : 0.55)
+    { x: side * 0.032, y: 0.002, z: -0.079, l1: 0.038, l2: 0.027, l3: 0.021, r: 0.0068, yaw: -side * 0.13 },
   ];
 
   const fingers: FingerRig[] = specs.map((sp) => {
@@ -362,6 +365,9 @@ export class PlayerRig {
   private readonly rightLeg: THREE.Group;
   private readonly tpAuraRing: THREE.Mesh;
   private readonly trimMat: THREE.MeshStandardMaterial;
+  private glbHands: LoadedModelRig | null = null;
+  private glbFighter: LoadedModelRig | null = null;
+  private readonly fallbackTpParts: THREE.Object3D[] = [];
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
   constructor(castShadow: boolean) {
@@ -632,6 +638,37 @@ export class PlayerRig {
     this.disposables.push(
       pelvisGeo, torsoGeo, pauldronGeo, beltGeo, panelGeo, panelMat, ribbonGeo, ringGeo, ringMat,
     );
+    // Keep reference to fallback TP body children so player_fighter.glb can swap them cleanly
+    for (const child of this.tpCharacterGroup.children) {
+      if (child !== this.tpAuraRing) this.fallbackTpParts.push(child);
+    }
+  }
+
+  /**
+   * Swaps in a real rigged `/models/fps_hands.glb` model once loaded by AssetLoader.
+   * Procedural finger bone overrides still mirror all 12 anime signs & live MediaPipe landmarks.
+   */
+  public attachGlbHands(rig: LoadedModelRig): void {
+    if (this.glbHands) {
+      this.fpHandsGroup.remove(this.glbHands.scene);
+    }
+    this.glbHands = rig;
+    this.leftHand.root.visible = false;
+    this.rightHand.root.visible = false;
+    rig.scene.position.set(0, -0.32, -0.5);
+    this.fpHandsGroup.add(rig.scene);
+  }
+
+  /**
+   * Swaps in a real rigged `/models/player_fighter.glb` model for 3rd-person view.
+   */
+  public attachGlbFighter(rig: LoadedModelRig): void {
+    if (this.glbFighter) {
+      this.tpCharacterGroup.remove(this.glbFighter.scene);
+    }
+    this.glbFighter = rig;
+    for (const obj of this.fallbackTpParts) obj.visible = false;
+    this.tpCharacterGroup.add(rig.scene);
   }
 
   public update(
@@ -688,22 +725,23 @@ export class PlayerRig {
       spellId === 'shadow_hounds' ||
       spellId === 'spirit_bomb' ||
       spellId === 'shadow_clones';
-    this.leftHand.root.visible = isTwoHanded;
+    this.leftHand.root.visible = !this.glbHands && isTwoHanded;
+    this.rightHand.root.visible = !this.glbHands;
 
-    let lx = -0.34; let ly = -0.34; let lz = -0.58;
-    let rx = 0.22; let ry = -0.2; let rz = -0.5;
+    let lx = -0.32; let ly = -0.32; let lz = -0.56;
+    let rx = 0.25; let ry = -0.22; let rz = -0.49;
 
     if (isTwoHanded) {
       lx = -0.14 - (1 - chargeProgress) * 0.055;
       ly = spellId === 'spirit_bomb' ? -0.12 + castRaise * 0.55 : -0.18 + castRaise * 0.28;
-      lz = -0.58 + thrustZ;
+      lz = -0.56 + thrustZ;
       rx = 0.14 + (1 - chargeProgress) * 0.055;
       ry = ly;
-      rz = -0.58 + thrustZ;
+      rz = -0.56 + thrustZ;
     } else if (spellId === 'kon_fox' || spellId === 'crimson_domain') {
-      rx = 0.21; ry = -0.19 + castRaise * 0.45; rz = -0.49 + thrustZ;
+      rx = 0.24; ry = -0.21 + castRaise * 0.42; rz = -0.47 + thrustZ;
     } else {
-      rx = 0.23; ry = -0.21 + castRaise * 0.4; rz = -0.53 + thrustZ;
+      rx = 0.25; ry = -0.22 + castRaise * 0.38; rz = -0.51 + thrustZ;
     }
 
     this.leftHand.root.position.x = THREE.MathUtils.lerp(this.leftHand.root.position.x, lx + swayX, damp);
@@ -714,30 +752,30 @@ export class PlayerRig {
     this.rightHand.root.position.y = THREE.MathUtils.lerp(this.rightHand.root.position.y, ry + swayY, damp);
     this.rightHand.root.position.z = THREE.MathUtils.lerp(this.rightHand.root.position.z, rz, damp);
 
+    // Natural elevated 3/4 lower-right FPS framing showing all 5 slender fingers cleanly
     this.rightHand.root.rotation.x = THREE.MathUtils.lerp(
       this.rightHand.root.rotation.x,
-      spellId === 'kon_fox' || spellId === 'crimson_domain' ? 0.56
-        : spellId === 'spiral_wind' ? -0.14
-          : spellId === 'aegis_armor' ? 0.44
-            : 0.3,
+      spellId === 'kon_fox' || spellId === 'crimson_domain' ? 0.78
+        : spellId === 'spiral_wind' ? -0.12
+          : spellId === 'aegis_armor' ? 0.56
+            : 0.48,
       damp,
     );
-    // Natural graceful 3/4 side silhouette matching reference anime casting pose
     this.rightHand.root.rotation.y = THREE.MathUtils.lerp(
       this.rightHand.root.rotation.y,
-      isTwoHanded ? -0.45 : -0.68,
+      isTwoHanded ? -0.42 : -0.52,
       damp,
     );
     this.rightHand.root.rotation.z = THREE.MathUtils.lerp(
       this.rightHand.root.rotation.z,
-      spellId === 'azure_wave' ? 0.92 : spellId === 'void_purple' ? 0.38 : 0.26,
+      spellId === 'azure_wave' ? 0.88 : spellId === 'void_purple' ? 0.34 : 0.22,
       damp,
     );
-    this.leftHand.root.rotation.x = THREE.MathUtils.lerp(this.leftHand.root.rotation.x, 0.38, damp);
-    this.leftHand.root.rotation.y = THREE.MathUtils.lerp(this.leftHand.root.rotation.y, 0.35, damp);
+    this.leftHand.root.rotation.x = THREE.MathUtils.lerp(this.leftHand.root.rotation.x, 0.44, damp);
+    this.leftHand.root.rotation.y = THREE.MathUtils.lerp(this.leftHand.root.rotation.y, 0.38, damp);
     this.leftHand.root.rotation.z = THREE.MathUtils.lerp(
       this.leftHand.root.rotation.z,
-      spellId === 'azure_wave' ? -0.95 : -0.18,
+      spellId === 'azure_wave' ? -0.92 : -0.18,
       damp,
     );
 
@@ -763,22 +801,69 @@ export class PlayerRig {
         f.curlVel += force * Math.min(dt, 0.04);
         f.curl = THREE.MathUtils.clamp(f.curl + f.curlVel * Math.min(dt, 0.04), -0.1, 1.55);
 
-        f.base.rotation.x = -f.curl * 0.56;
-        f.mid.rotation.x = -f.curl * 0.68;
-        f.tip.rotation.x = -f.curl * 0.52;
+        if (i === 0) {
+          // Thumb articulates smoothly inward across palm rather than bending straight back
+          f.base.rotation.x = -f.curl * 0.22;
+          f.mid.rotation.x = -f.curl * 0.28;
+          f.tip.rotation.x = -f.curl * 0.24;
+          const thumbSpread = -0.35 * f.curl;
+          f.spread = THREE.MathUtils.lerp(f.spread, thumbSpread, damp);
+          f.base.rotation.z = f.spread;
+        } else {
+          f.base.rotation.x = -f.curl * 0.56;
+          f.mid.rotation.x = -f.curl * 0.68;
+          f.tip.rotation.x = -f.curl * 0.52;
 
-        let targetSpread = 0;
-        if (spellId === 'crimson_domain' && i === 1) targetSpread = -0.22;
-        else if (spellId === 'crimson_domain' && i === 2) targetSpread = 0.2;
-        else if (spellId === 'kon_fox' && i === 4) targetSpread = -0.18;
-        else if (spellId === 'lightning_blade') targetSpread = (i - 2) * 0.1;
-        f.spread = THREE.MathUtils.lerp(f.spread, targetSpread, damp);
-        f.base.rotation.z = f.spread;
+          let targetSpread = 0;
+          if (spellId === 'crimson_domain' && i === 1) targetSpread = -0.22;
+          else if (spellId === 'crimson_domain' && i === 2) targetSpread = 0.2;
+          else if (spellId === 'kon_fox' && i === 4) targetSpread = -0.18;
+          else if (spellId === 'lightning_blade') targetSpread = (i - 2) * 0.1;
+          f.spread = THREE.MathUtils.lerp(f.spread, targetSpread, damp);
+          f.base.rotation.z = f.spread;
+        }
       }
     };
 
     springFingerHand(this.rightHand, livePrimary);
     if (isTwoHanded) springFingerHand(this.leftHand, liveSecondary ?? livePrimary);
+
+    // Drive GLB hands AnimationMixer + bone overrides when a real fps_hands.glb is attached
+    if (this.glbHands) {
+      this.glbHands.update(dt);
+      if (this.glbHands.bones.hasAnyBone) {
+        const applyBones = (side: 'left' | 'right', lm: HandLandmark[] | null) => {
+          const chains = this.glbHands!.bones[side];
+          for (let i = 0; i < 5; i++) {
+            const chain = chains[i];
+            let goal = targetCurls[i];
+            if (lm) {
+              if (i === 0) goal = computeFingerCurlFromLandmarks(lm, 2, 3, 4);
+              else if (i === 1) goal = computeFingerCurlFromLandmarks(lm, 5, 6, 8);
+              else if (i === 2) goal = computeFingerCurlFromLandmarks(lm, 9, 10, 12);
+              else if (i === 3) goal = computeFingerCurlFromLandmarks(lm, 13, 14, 16);
+              else goal = computeFingerCurlFromLandmarks(lm, 17, 18, 20);
+            }
+            if (chain.proximal) chain.proximal.rotation.x = THREE.MathUtils.lerp(chain.proximal.rotation.x, goal * 0.56, damp);
+            if (chain.intermediate) chain.intermediate.rotation.x = THREE.MathUtils.lerp(chain.intermediate.rotation.x, goal * 0.68, damp);
+            if (chain.distal) chain.distal.rotation.x = THREE.MathUtils.lerp(chain.distal.rotation.x, goal * 0.52, damp);
+          }
+        };
+        applyBones('right', livePrimary);
+        if (isTwoHanded) applyBones('left', liveSecondary ?? livePrimary);
+      }
+    }
+
+    if (this.glbFighter) {
+      this.glbFighter.update(dt);
+      if (isCasting || chargeProgress > 0.25) {
+        this.glbFighter.playAnimation(['cast', 'attack', 'spell'], true, 0.16);
+      } else if (horizSpeed > 0.8) {
+        this.glbFighter.playAnimation(['run', 'walk', 'move'], true, 0.18);
+      } else {
+        this.glbFighter.playAnimation(['idle', 'stand'], true, 0.22);
+      }
+    }
 
     // Anchor energy orb cleanly forward of active palm(s)
     if (spellId === 'azure_wave' || spellId === 'spirit_bomb') {

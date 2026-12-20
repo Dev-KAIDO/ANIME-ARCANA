@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import type { BossHudState, WorldId } from '../types/game';
+import type { BossHudState, BossId, WorldId } from '../types/game';
 import { createPaintedStoneTextures } from '../engine/DestructionSystem';
+import { applyAnimeRimGlow, type LoadedModelRig } from '../engine/AssetLoader';
 import {
   BOSS_SPECS,
   computeHitDamage,
@@ -113,6 +114,9 @@ export class BossManager {
   private leftArm: THREE.Object3D | null = null;
   private rightArm: THREE.Object3D | null = null;
   private bodyMat: THREE.MeshStandardMaterial | null = null;
+  private readonly bossGlbRigs = new Map<BossId, LoadedModelRig>();
+  private activeGlbRig: LoadedModelRig | null = null;
+  private bossFallbackGroup: THREE.Group | null = null;
   private bossPos = new THREE.Vector3();
   private bossBaseY = 0;
   private bossHp = 0;
@@ -196,13 +200,20 @@ export class BossManager {
     x: number,
     y: number,
     z: number,
+    onPhase2?: () => void,
   ): void {
     if (!this.active) return;
+    const wasAlive = this.alive;
+    const prevPhase = this.phase;
     this.bossMaxHp = maxHp;
     this.bossHp = Math.max(0, Math.min(maxHp, hp));
-    if (phase === 2 && this.phase === 1 && this.auraMat) {
-      this.auraMat.uniforms.uColor.value.setHex(0xff2a55);
-      this.auraMat.uniforms.uOpacity.value = 0.65;
+    if (phase === 2 && prevPhase === 1) {
+      if (this.auraMat) {
+        this.auraMat.uniforms.uColor.value.setHex(0xff2a55);
+        this.auraMat.uniforms.uOpacity.value = 0.65;
+      }
+      this.activeGlbRig?.playAnimation(['roar', 'phase2', 'taunt', 'powerup'], false, 0.14);
+      onPhase2?.();
     }
     this.phase = phase;
     this.alive = alive;
@@ -211,7 +222,8 @@ export class BossManager {
       this.bossPos.lerp(this.tmpVec.set(x, y, z), 0.35);
       this.bossGroup.position.copy(this.bossPos);
     }
-    if (!alive) {
+    if (!alive && wasAlive) {
+      this.activeGlbRig?.playAnimation(['defeat', 'death', 'die'], false, 0.1);
       this.clearAllMinions();
     }
   }
@@ -266,6 +278,7 @@ export class BossManager {
 
     const built = this.buildBossRig(this.spec);
     this.bossGroup = built.group;
+    this.bossFallbackGroup = built.fallbackGroup;
     this.weakPointMesh = built.weakPoint;
     this.auraMesh = built.auraMesh;
     this.auraMat = built.auraMat;
@@ -273,6 +286,10 @@ export class BossManager {
     this.leftArm = built.leftArm;
     this.rightArm = built.rightArm;
     this.bodyMat = built.bodyMat;
+    this.activeGlbRig = this.bossGlbRigs.get(this.spec.id) ?? null;
+    if (this.activeGlbRig) {
+      this.mountGlbOnCurrentBoss(this.activeGlbRig, this.spec);
+    }
     this.bossGroup.position.copy(this.bossPos);
     this.root.add(this.bossGroup);
 
@@ -280,13 +297,50 @@ export class BossManager {
     this.spawnMinionWave(2, groundFn);
   }
 
+  public attachBossGlb(bossId: BossId, rig: LoadedModelRig): void {
+    const prev = this.bossGlbRigs.get(bossId);
+    if (prev && prev !== rig) {
+      prev.scene.parent?.remove(prev.scene);
+      prev.dispose();
+    }
+    const specForBoss = Object.values(BOSS_SPECS).find((s) => s.id === bossId);
+    if (specForBoss) {
+      const box = new THREE.Box3().setFromObject(rig.scene);
+      const size = box.getSize(new THREE.Vector3());
+      const scale = specForBoss.bodyHeight / Math.max(size.y, 0.001);
+      rig.scene.scale.setScalar(scale);
+      const center = box.getCenter(new THREE.Vector3()).multiplyScalar(scale);
+      rig.scene.position.set(-center.x, -box.min.y * scale, -center.z);
+      applyAnimeRimGlow(rig.scene, specForBoss.accentHex, 0.32);
+    }
+    this.bossGlbRigs.set(bossId, rig);
+
+    if (this.active && this.spec.id === bossId && this.bossGroup) {
+      this.activeGlbRig = rig;
+      this.mountGlbOnCurrentBoss(rig, this.spec);
+    }
+  }
+
+  private mountGlbOnCurrentBoss(rig: LoadedModelRig, spec: BossSpec): void {
+    if (!this.bossGroup) return;
+    if (this.bossFallbackGroup) this.bossFallbackGroup.visible = false;
+    this.bossGroup.add(rig.scene);
+    rig.playAnimation(['idle', 'hover', 'fly', 'stand'], true, 0.15);
+    void spec;
+  }
+
   public clear(): void {
     this.active = false;
     this.alive = false;
+    if (this.activeGlbRig && this.activeGlbRig.scene.parent) {
+      this.activeGlbRig.scene.parent.remove(this.activeGlbRig.scene);
+    }
+    this.activeGlbRig = null;
     if (this.bossGroup) {
       this.root.remove(this.bossGroup);
       this.bossGroup = null;
     }
+    this.bossFallbackGroup = null;
     this.weakPointMesh = null;
     this.auraMesh = null;
     this.auraMat = null;
@@ -313,6 +367,8 @@ export class BossManager {
 
   private buildBossRig(spec: BossSpec) {
     const group = new THREE.Group();
+    const fallbackGroup = new THREE.Group();
+    group.add(fallbackGroup);
     const rings: THREE.Object3D[] = [];
     let leftArm: THREE.Object3D | null = null;
     let rightArm: THREE.Object3D | null = null;
@@ -471,7 +527,7 @@ export class BossManager {
         const cuff = new THREE.Mesh(cuffGeo, accentMat);
         cuff.position.set(sgn * 0.45, -4.45, 0.45);
         arm.add(p, sp, ua, fa, cuff);
-        group.add(arm);
+        fallbackGroup.add(arm);
       }
       leftArm = lArm;
       rightArm = rArm;
@@ -482,7 +538,7 @@ export class BossManager {
       const innerHaloGeo = new THREE.TorusGeometry(3.15, 0.08, 6, 6);
       const innerHalo = new THREE.Mesh(innerHaloGeo, secMat);
       innerHalo.position.set(0, 6.0, -1.6);
-      group.add(chest, tabard, belt, tassetL, tassetR, loin, head, visor, hL, hR, halo, innerHalo);
+      fallbackGroup.add(chest, tabard, belt, tassetL, tassetR, loin, head, visor, hL, hR, halo, innerHalo);
       rings.push(halo, innerHalo);
       this.disposables.push(
         chestGeo, tabardGeo, beltGeo, tassetGeo, loinGeo, headGeo, visorGeo, hornGeo,
@@ -571,7 +627,7 @@ export class BossManager {
       };
       buildDemonSide(lWing, -1);
       buildDemonSide(rWing, 1);
-      group.add(lWing, rWing);
+      fallbackGroup.add(lWing, rWing);
       leftArm = lWing;
       rightArm = rWing;
 
@@ -583,7 +639,7 @@ export class BossManager {
       ring2.position.set(0, 5.6, -1.45);
       rings.push(ring, ring2);
 
-      group.add(chest, waist, sL, sR, tails, head, hornL, hornR, crown, eyeL, eyeR, ring, ring2);
+      fallbackGroup.add(chest, waist, sL, sR, tails, head, hornL, hornR, crown, eyeL, eyeR, ring, ring2);
       this.disposables.push(
         chestGeo, waistGeo, shoulderGeo, tailGeo, headGeo, hornGeo, crownGeo, eyeGeo,
         demonMainGeo, demonMidGeo, demonLowGeo, ringGeo, ring2Geo,
@@ -667,7 +723,7 @@ export class BossManager {
       };
       buildSeraphSide(lWing, -1);
       buildSeraphSide(rWing, 1);
-      group.add(lWing, rWing);
+      fallbackGroup.add(lWing, rWing);
       leftArm = lWing;
       rightArm = rWing;
 
@@ -679,7 +735,7 @@ export class BossManager {
       haloInner.position.set(0, 5.8, -1.55);
       rings.push(haloOuter, haloInner);
 
-      group.add(
+      fallbackGroup.add(
         chest, sash, robeGroup, gorget, head, mask, visor, crown, crest, haloOuter, haloInner,
       );
       this.disposables.push(
@@ -689,7 +745,7 @@ export class BossManager {
       );
     }
 
-    return { group, weakPoint, auraMesh, auraMat: cleanAuraMat, rings, leftArm, rightArm, bodyMat };
+    return { group, fallbackGroup, weakPoint, auraMesh, auraMat: cleanAuraMat, rings, leftArm, rightArm, bodyMat };
   }
 
   private spawnMinionWave(count: number, groundFn: (x: number, z: number) => number): void {
@@ -773,12 +829,14 @@ export class BossManager {
         callbacks.onBossHit(amount, isCrit, killed);
 
         if (killed) {
+          this.activeGlbRig?.playAnimation(['defeat', 'death', 'die'], false, 0.1);
           this.alive = false;
           this.bossGroup.visible = false;
           this.clearAllMinions();
           callbacks.onImpactFlash(this.spec.accentColor, 120, 9);
         } else if (shouldEnterPhase2(this.bossHp, this.bossMaxHp, this.phase === 2)) {
           this.phase = 2;
+          this.activeGlbRig?.playAnimation(['roar', 'stagger', 'hit'], false, 0.12);
           if (this.auraMat) {
             this.auraMat.uniforms.uColor.value.setHex(0xff2a55);
             this.auraMat.uniforms.uOpacity.value = 0.85;
@@ -897,8 +955,9 @@ export class BossManager {
       this.bossGroup.position.copy(this.bossPos);
       this.bossGroup.lookAt(playerPos.x, this.bossPos.y, playerPos.z);
 
-      // Animate wings / arms & halo rings
-      if (this.leftArm && this.rightArm) {
+      // Animate wings / arms & halo rings (or loaded GLB mixer)
+      this.activeGlbRig?.update(simDt);
+      if (this.leftArm && this.rightArm && !this.activeGlbRig) {
         const swing = Math.sin(elapsed * (this.phase === 2 ? 4.8 : 2.6)) * (this.spec.id === 'sky_calamity' ? 0.36 : 0.22);
         this.leftArm.rotation.z = swing;
         this.rightArm.rotation.z = -swing;
@@ -1070,6 +1129,7 @@ export class BossManager {
 
   private fireBossAttack(playerPos: THREE.Vector3, callbacks: CombatEventCallbacks): void {
     callbacks.onBossAttack();
+    this.activeGlbRig?.playAnimation(['attack', 'cast', 'slam', 'strike'], false, 0.12);
     const origin = this.bossPos.clone();
     origin.y += this.spec.weakPointOffsetY;
     const aim = playerPos.clone().setY(playerPos.y + 1.2);
@@ -1115,6 +1175,10 @@ export class BossManager {
 
   public dispose(): void {
     this.clear();
+    for (const rig of this.bossGlbRigs.values()) {
+      rig.dispose();
+    }
+    this.bossGlbRigs.clear();
     this.sharedProjGeo.dispose();
     this.sharedRingGeo.dispose();
   }

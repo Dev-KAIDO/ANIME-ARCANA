@@ -51,11 +51,11 @@ test('classifies kon_fox, closed_fist, and two-hand poses', () => {
   assert.equal(bomb.handCount, 2);
 });
 
-test('stabilizer enforces 180ms debounce and confidence threshold', () => {
+test('stabilizer enforces 85ms debounce and confidence threshold', () => {
   const stab = new GestureStabilizer();
   const valid = classifyHandLandmarks(buildPreviewHandPose('spiral_wind', 0));
 
-  const s1 = stab.update(valid, 80);
+  const s1 = stab.update(valid, 30);
   assert.equal(s1.justConfirmed, false);
   assert.ok(s1.stabilityProgress < 1);
 

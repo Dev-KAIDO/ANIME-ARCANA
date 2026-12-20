@@ -1,4 +1,4 @@
-import type { PillarCollider } from '../types/game';
+import type { PillarCollider, PlatformCollider, UpdraftZone } from '../types/game';
 
 export const ARENA_RADIUS = 56;
 export const PLAYER_EYE_HEIGHT = 1.65;
@@ -112,12 +112,15 @@ export function stepPlayerPhysics(
   pillars: PillarCollider[],
   dt: number,
   groundFn: (x: number, z: number) => number = getMeadowGroundHeight,
-): { jumped: boolean; doubleJumped: boolean; dashed: boolean; landed: boolean } {
+  platforms: PlatformCollider[] = [],
+  updrafts: UpdraftZone[] = [],
+): { jumped: boolean; doubleJumped: boolean; dashed: boolean; landed: boolean; updrafted: boolean } {
   const clampedDt = Math.min(Math.max(dt, 0), 0.05);
   let jumped = false;
   let doubleJumped = false;
   let dashed = false;
   let landed = false;
+  let updrafted = false;
 
   // Decay timers
   state.dashCooldown = Math.max(0, state.dashCooldown - clampedDt);
@@ -257,6 +260,81 @@ export function stepPlayerPhysics(
     }
   }
 
+  // Wall-run check near intact destructibles OR wall-runnable building facades
+  if (!state.isWallRunning && !state.grounded && horizSpeed > 4.5 && state.y > 0.6) {
+    for (let i = 0; i < platforms.length; i++) {
+      const pl = platforms[i];
+      if (!pl.wallRunnable) continue;
+      const bot = pl.bottomY ?? 0;
+      if (state.y < bot || state.y > pl.topY + 0.6) continue;
+      const pad = PLAYER_RADIUS + 0.9;
+      if (
+        state.x >= pl.minX - pad &&
+        state.x <= pl.maxX + pad &&
+        state.z >= pl.minZ - pad &&
+        state.z <= pl.maxZ + pad
+      ) {
+        const dLeft = Math.abs(state.x - pl.minX);
+        const dRight = Math.abs(pl.maxX - state.x);
+        const dFront = Math.abs(state.z - pl.minZ);
+        const dBack = Math.abs(pl.maxZ - state.z);
+        const m = Math.min(dLeft, dRight, dFront, dBack);
+        if (m < pad) {
+          state.isWallRunning = true;
+          if (m === dLeft) {
+            state.wallNormalX = -1; state.wallNormalZ = 0;
+          } else if (m === dRight) {
+            state.wallNormalX = 1; state.wallNormalZ = 0;
+          } else if (m === dFront) {
+            state.wallNormalX = 0; state.wallNormalZ = -1;
+          } else {
+            state.wallNormalX = 0; state.wallNormalZ = 1;
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  // Solid side collisions against box platforms (when below their walkable rooftop!)
+  const prevY = state.y - state.vy * clampedDt;
+  for (let i = 0; i < platforms.length; i++) {
+    const pl = platforms[i];
+    const bot = pl.bottomY ?? -1;
+    // Allow stepping/landing onto top surface when coming from above
+    if (prevY >= pl.topY - 0.55) continue;
+    if (state.y >= pl.topY - 0.05 || state.y + 1.5 <= bot) continue;
+    const exMinX = pl.minX - PLAYER_RADIUS;
+    const exMaxX = pl.maxX + PLAYER_RADIUS;
+    const exMinZ = pl.minZ - PLAYER_RADIUS;
+    const exMaxZ = pl.maxZ + PLAYER_RADIUS;
+    if (state.x > exMinX && state.x < exMaxX && state.z > exMinZ && state.z < exMaxZ) {
+      const penL = state.x - exMinX;
+      const penR = exMaxX - state.x;
+      const penF = state.z - exMinZ;
+      const penB = exMaxZ - state.z;
+      const minPen = Math.min(penL, penR, penF, penB);
+      if (minPen === penL) state.x = exMinX;
+      else if (minPen === penR) state.x = exMaxX;
+      else if (minPen === penF) state.z = exMinZ;
+      else state.z = exMaxZ;
+    }
+  }
+
+  // Updraft wind rings launch player cleanly upward for aerial boss combat
+  for (let i = 0; i < updrafts.length; i++) {
+    const u = updrafts[i];
+    const d = Math.hypot(state.x - u.x, state.z - u.z);
+    if (d <= u.radius && state.y >= u.baseY - 1.5 && state.y <= u.baseY + u.height) {
+      if (state.vy < u.boostVy * 0.8) {
+        updrafted = state.vy < 4.5;
+        state.vy = Math.min(u.boostVy, state.vy + 46 * clampedDt + 7.5);
+        state.grounded = false;
+        state.jumpsRemaining = 2;
+      }
+    }
+  }
+
   // Arena soft circular perimeter
   const r = Math.hypot(state.x, state.z);
   if (r > ARENA_RADIUS) {
@@ -265,9 +343,22 @@ export function stepPlayerPhysics(
     state.z *= s;
   }
 
-  // Ground collision & landing impulse (don't let player sink deep underwater)
+  // Ground + walkable rooftop platform collision & landing impulse
   const rawGround = groundFn(state.x, state.z);
-  const floorY = Math.max(LAKE_WATER_LEVEL - 0.12, rawGround);
+  let floorY = Math.max(LAKE_WATER_LEVEL - 0.12, rawGround);
+  for (let i = 0; i < platforms.length; i++) {
+    const pl = platforms[i];
+    if (
+      state.x >= pl.minX - PLAYER_RADIUS * 0.5 &&
+      state.x <= pl.maxX + PLAYER_RADIUS * 0.5 &&
+      state.z >= pl.minZ - PLAYER_RADIUS * 0.5 &&
+      state.z <= pl.maxZ + PLAYER_RADIUS * 0.5 &&
+      prevY >= pl.topY - 0.65 &&
+      pl.topY > floorY
+    ) {
+      floorY = pl.topY;
+    }
+  }
   const wasGrounded = state.grounded;
   if (state.y <= floorY) {
     if (!wasGrounded && state.vy < -3.5) {
@@ -287,5 +378,5 @@ export function stepPlayerPhysics(
     state.distanceTraveled += Math.hypot(state.x - prevX, state.z - prevZ);
   }
 
-  return { jumped, doubleJumped, dashed, landed };
+  return { jumped, doubleJumped, dashed, landed, updrafted };
 }

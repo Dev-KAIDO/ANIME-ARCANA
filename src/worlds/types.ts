@@ -1,5 +1,5 @@
 import type * as THREE from 'three';
-import type { QualityLevel, WorldId } from '../types/game';
+import type { PlatformCollider, QualityLevel, UpdraftZone, WorldId } from '../types/game';
 
 export interface WorldEnvironmentConfig {
   id: WorldId;
@@ -79,6 +79,8 @@ export interface ArcanaWorld {
   readonly root: THREE.Group;
   readonly config: WorldEnvironmentConfig;
   getGroundHeight(x: number, z: number): number;
+  getPlatforms?(): PlatformCollider[];
+  getUpdrafts?(): UpdraftZone[];
   setQuality(quality: QualityLevel): void;
   update(elapsed: number, domainDarkness: number): void;
   dispose(): void;

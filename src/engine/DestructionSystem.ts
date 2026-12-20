@@ -251,217 +251,65 @@ function createContactShadowTexture(): THREE.CanvasTexture {
 
 export class DestructionSystem {
   public readonly root = new THREE.Group();
+  private readonly propsGroup = new THREE.Group();
   private groundFn: (x: number, z: number) => number = getMeadowGroundHeight;
+  private currentWorld: 'meadow' | 'shibuya' | 'celestial' = 'meadow';
+  private readonly maxAnisotropy: number;
+  private readonly castShadow: boolean;
   private readonly pillars: DestructiblePillar[] = [];
   private readonly colliders: PillarCollider[] = [];
   private readonly debris: DebrisPiece[] = [];
   private readonly debrisMesh: THREE.InstancedMesh;
   private debrisCursor = 0;
+  private readonly stoneTex: ReturnType<typeof createPaintedStoneTextures>;
+  private readonly shadowTex: THREE.CanvasTexture;
+  private readonly shadowMat: THREE.MeshBasicMaterial;
+  private readonly shadowGeo: THREE.PlaneGeometry;
+  private readonly sharedBoulderGeo: THREE.DodecahedronGeometry;
+  private readonly sharedMossGeo: THREE.DodecahedronGeometry;
+  private readonly biomeDisposables: Array<{ dispose: () => void }> = [];
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
   constructor(maxAnisotropy: number, castShadow: boolean) {
-    const stoneTex = createPaintedStoneTextures();
-    stoneTex.map.anisotropy = maxAnisotropy;
-    stoneTex.bumpMap.anisotropy = maxAnisotropy;
-    stoneTex.roughnessMap.anisotropy = maxAnisotropy;
-    stoneTex.runeMap.anisotropy = maxAnisotropy;
-    const shadowTex = createContactShadowTexture();
-    this.disposables.push(
-      stoneTex.map, stoneTex.bumpMap, stoneTex.roughnessMap, stoneTex.runeMap, shadowTex,
-    );
+    this.maxAnisotropy = maxAnisotropy;
+    this.castShadow = castShadow;
+    this.root.add(this.propsGroup);
 
-    const stoneMat = new THREE.MeshStandardMaterial({
-      map: stoneTex.map,
-      bumpMap: stoneTex.bumpMap,
-      bumpScale: 0.22,
-      roughnessMap: stoneTex.roughnessMap,
-      roughness: 0.9,
-      metalness: 0.04,
-      color: 0xffffff,
-    });
-    const darkStoneMat = new THREE.MeshStandardMaterial({
-      map: stoneTex.map,
-      bumpMap: stoneTex.bumpMap,
-      bumpScale: 0.24,
-      roughnessMap: stoneTex.roughnessMap,
-      roughness: 0.94,
-      metalness: 0.05,
-      color: 0x8f8a7c,
-    });
-    const mossMat = new THREE.MeshStandardMaterial({
-      color: 0x427034,
-      roughness: 0.96,
-      metalness: 0.0,
-    });
-    const mossBrightMat = new THREE.MeshStandardMaterial({
-      color: 0x628e42,
-      roughness: 0.92,
-      metalness: 0.0,
-    });
-    const shadowMat = new THREE.MeshBasicMaterial({
-      map: shadowTex,
+    this.stoneTex = createPaintedStoneTextures();
+    this.stoneTex.map.anisotropy = maxAnisotropy;
+    this.stoneTex.bumpMap.anisotropy = maxAnisotropy;
+    this.stoneTex.roughnessMap.anisotropy = maxAnisotropy;
+    this.stoneTex.runeMap.anisotropy = maxAnisotropy;
+    this.shadowTex = createContactShadowTexture();
+    this.shadowMat = new THREE.MeshBasicMaterial({
+      map: this.shadowTex,
       transparent: true,
       depthWrite: false,
       opacity: 0.72,
     });
-    const shadowGeo = new THREE.PlaneGeometry(6.8, 6.8);
-    shadowGeo.rotateX(-Math.PI / 2);
-    const sharedBoulderGeo = new THREE.DodecahedronGeometry(0.5, 1);
-    const sharedMossGeo = new THREE.DodecahedronGeometry(0.65, 1);
+    this.shadowGeo = new THREE.PlaneGeometry(6.8, 6.8);
+    this.shadowGeo.rotateX(-Math.PI / 2);
+    this.sharedBoulderGeo = new THREE.DodecahedronGeometry(0.5, 1);
+    this.sharedMossGeo = new THREE.DodecahedronGeometry(0.65, 1);
 
     this.disposables.push(
-      stoneMat, darkStoneMat, mossMat, mossBrightMat, shadowMat,
-      shadowGeo, sharedBoulderGeo, sharedMossGeo,
+      this.stoneTex.map,
+      this.stoneTex.bumpMap,
+      this.stoneTex.roughnessMap,
+      this.stoneTex.runeMap,
+      this.shadowTex,
+      this.shadowMat,
+      this.shadowGeo,
+      this.sharedBoulderGeo,
+      this.sharedMossGeo,
     );
 
-    for (const spec of PILLAR_PLACEMENTS) {
-      const groundY = getMeadowGroundHeight(spec.x, spec.z);
-      const group = new THREE.Group();
-      group.position.set(spec.x, groundY, spec.z);
-      group.rotation.set(spec.tilt * 0.4, spec.rotation, spec.tilt);
-
-      const contact = new THREE.Mesh(shadowGeo, shadowMat);
-      contact.position.y = 0.04;
-      group.add(contact);
-
-      // 1) Wide stepped stone plinth (realistic PBR, zero black outline)
-      const base1Geo = new THREE.BoxGeometry(spec.radius * 2.55, 0.72, spec.radius * 2.45);
-      const base1 = new THREE.Mesh(base1Geo, darkStoneMat);
-      base1.position.y = 0.34;
-      base1.castShadow = castShadow;
-      base1.receiveShadow = true;
-      group.add(base1);
-
-      const base2Geo = new THREE.BoxGeometry(spec.radius * 2.05, 0.62, spec.radius * 2.0);
-      const base2 = new THREE.Mesh(base2Geo, stoneMat);
-      base2.position.y = 0.98;
-      base2.rotation.y = 0.04;
-      base2.castShadow = castShadow;
-      base2.receiveShadow = true;
-      group.add(base2);
-      this.disposables.push(base1Geo, base2Geo);
-
-      // 2) Stacked carved ashlar blocks
-      const shaftH = spec.height - 2.35;
-      const tiers = 4;
-      const tierH = shaftH / tiers;
-      for (let t = 0; t < tiers; t++) {
-        const taper = 1 - t * 0.045;
-        const w = spec.radius * 1.62 * taper;
-        const d = spec.radius * 1.54 * taper;
-        const bGeo = new THREE.BoxGeometry(w, tierH - 0.08, d);
-        const block = new THREE.Mesh(bGeo, t % 2 === 0 ? stoneMat : darkStoneMat);
-        block.position.set(
-          Math.sin(t * 2.1 + spec.x) * 0.08,
-          1.3 + tierH * (t + 0.5),
-          Math.cos(t * 1.7 + spec.z) * 0.05,
-        );
-        block.rotation.y = (t % 2 === 0 ? 1 : -1) * 0.03;
-        block.castShadow = castShadow;
-        block.receiveShadow = true;
-        group.add(block);
-        this.disposables.push(bGeo);
-
-        if (t === 1 || t === 2) {
-          const rGeo = new THREE.BoxGeometry(0.26, tierH - 0.16, d + 0.14);
-          const rib = new THREE.Mesh(rGeo, darkStoneMat);
-          rib.position.set((t === 1 ? -1 : 1) * (w * 0.44), block.position.y, block.position.z);
-          rib.receiveShadow = true;
-          group.add(rib);
-          this.disposables.push(rGeo);
-        }
-      }
-
-      // 3) Subtle glowing carved rune monolith panel inset on front & back faces
-      const runeMat = new THREE.MeshStandardMaterial({
-        map: stoneTex.runeMap,
-        emissiveMap: stoneTex.runeMap,
-        emissive: 0x38bdf8,
-        emissiveIntensity: 0.95,
-        roughness: 0.4,
-        metalness: 0.2,
-      });
-      const runeGeo = new THREE.BoxGeometry(spec.radius * 0.58, shaftH * 0.72, 0.14);
-      for (const side of [-1, 1]) {
-        const panel = new THREE.Mesh(runeGeo, runeMat);
-        panel.position.set(0, 1.35 + shaftH * 0.48, side * (spec.radius * 0.72));
-        group.add(panel);
-      }
-      this.disposables.push(runeMat, runeGeo);
-
-      // 4) Carved overhanging capital & weathered crown stone
-      const capGeo = new THREE.BoxGeometry(spec.radius * 2.15, 0.58, spec.radius * 2.05);
-      const capital = new THREE.Mesh(capGeo, stoneMat);
-      capital.position.y = 1.3 + shaftH + 0.28;
-      capital.castShadow = castShadow;
-      capital.receiveShadow = true;
-      group.add(capital);
-      this.disposables.push(capGeo);
-
-      const crown = new THREE.Mesh(sharedBoulderGeo, darkStoneMat);
-      crown.scale.set(spec.radius * 1.15, spec.radius * 0.62, spec.radius * 0.9);
-      crown.position.set(0.28, 1.3 + shaftH + 0.8, -0.15);
-      crown.rotation.set(0.25, 0.7, 0.12);
-      crown.castShadow = castShadow;
-      group.add(crown);
-
-      // 5) Grounded moss patches & fallen boulders
-      const mossCap = new THREE.Mesh(sharedMossGeo, mossBrightMat);
-      mossCap.scale.set(spec.radius * 0.95, 0.22, spec.radius * 0.8);
-      mossCap.position.set(-spec.radius * 0.36, 1.3 + shaftH + 0.58, spec.radius * 0.36);
-      group.add(mossCap);
-
-      for (let b = 0; b < 3; b++) {
-        const ba = b * 2.2 + spec.rotation;
-        const boulder = new THREE.Mesh(sharedBoulderGeo, b % 2 === 0 ? stoneMat : darkStoneMat);
-        boulder.scale.set(1.15 + b * 0.2, 0.65 + b * 0.1, 0.95 + b * 0.15);
-        boulder.position.set(
-          Math.cos(ba) * (spec.radius * 1.38),
-          0.26,
-          Math.sin(ba) * (spec.radius * 1.28),
-        );
-        boulder.rotation.set(b * 0.4, ba, b * 0.25);
-        boulder.receiveShadow = true;
-        group.add(boulder);
-      }
-
-      const mossBase = new THREE.Mesh(sharedMossGeo, mossMat);
-      mossBase.scale.set(spec.radius * 0.85, 0.24, spec.radius * 0.7);
-      mossBase.position.set(spec.radius * 0.72, 0.7, spec.radius * 0.62);
-      group.add(mossBase);
-
-      this.root.add(group);
-
-      const collider: PillarCollider = {
-        id: spec.id,
-        x: spec.x,
-        z: spec.z,
-        radius: spec.radius,
-        height: spec.height,
-        intact: true,
-      };
-      this.colliders.push(collider);
-      this.pillars.push({
-        collider,
-        group,
-        runeMat,
-        hp: 100,
-        maxHp: 100,
-        hitFlash: 0,
-        shakeTimer: 0,
-        baseX: spec.x,
-        baseY: groundY,
-        baseZ: spec.z,
-        baseTilt: spec.tilt,
-      });
-    }
-
-    // Pooled InstancedMesh debris chunks
+    // Pooled InstancedMesh debris chunks (1 draw call for all 3 biomes!)
     const debrisGeo = new THREE.DodecahedronGeometry(0.42, 0);
     const debrisMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.9,
-      metalness: 0.04,
+      roughness: 0.78,
+      metalness: 0.14,
     });
     this.debrisMesh = new THREE.InstancedMesh(debrisGeo, debrisMat, MAX_DEBRIS);
     this.debrisMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -484,15 +332,544 @@ export class DestructionSystem {
       _dummy.scale.setScalar(0);
       _dummy.updateMatrix();
       this.debrisMesh.setMatrixAt(i, _dummy.matrix);
-      const tone = 0.56 + (i % 5) * 0.07;
-      _color.setRGB(tone, tone * 0.96, tone * 0.86);
-      if (i % 8 === 0) _color.setHex(0x4c7838);
-      this.debrisMesh.setColorAt(i, _color);
     }
     this.debrisMesh.instanceMatrix.needsUpdate = true;
-    if (this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
     this.root.add(this.debrisMesh);
     this.disposables.push(debrisGeo, debrisMat);
+
+    this.setWorld('meadow', getMeadowGroundHeight);
+  }
+
+  private clearBiomeProps(): void {
+    while (this.propsGroup.children.length > 0) {
+      this.propsGroup.remove(this.propsGroup.children[0]);
+    }
+    this.pillars.length = 0;
+    this.colliders.length = 0;
+    for (const d of this.biomeDisposables) d.dispose();
+    this.biomeDisposables.length = 0;
+  }
+
+  private applyDebrisPalette(worldId: 'meadow' | 'shibuya' | 'celestial'): void {
+    for (let i = 0; i < MAX_DEBRIS; i++) {
+      if (worldId === 'shibuya') {
+        if (i % 4 === 0) _color.setHex(0x38e8ff); // glass shard glow
+        else if (i % 4 === 1) _color.setHex(0xf472b6); // neon signage shard
+        else if (i % 4 === 2) _color.setHex(0x334155); // twisted steel / car trim
+        else _color.setHex(0x64748b); // concrete barrier chunk
+      } else if (worldId === 'celestial') {
+        if (i % 4 === 0) _color.setHex(0xb91c1c); // vermilion torii splinter
+        else if (i % 4 === 1) _color.setHex(0xfbbf24); // gold temple plaque
+        else if (i % 4 === 2) _color.setHex(0x8c8273); // carved lantern granite
+        else _color.setHex(0x5b3a24); // aged shrine cedar wood
+      } else {
+        const tone = 0.56 + (i % 5) * 0.07;
+        _color.setRGB(tone, tone * 0.96, tone * 0.86);
+        if (i % 8 === 0) _color.setHex(0x4c7838);
+      }
+      this.debrisMesh.setColorAt(i, _color);
+    }
+    if (this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
+  }
+
+  private track<T extends { dispose: () => void }>(item: T): T {
+    this.biomeDisposables.push(item);
+    return item;
+  }
+
+  public setWorld(
+    worldId: 'meadow' | 'shibuya' | 'celestial',
+    groundFn: (x: number, z: number) => number,
+  ): void {
+    this.groundFn = groundFn;
+    this.currentWorld = worldId;
+    this.clearBiomeProps();
+    this.applyDebrisPalette(worldId);
+
+    if (worldId === 'shibuya') {
+      this.buildShibuyaProps();
+    } else if (worldId === 'celestial') {
+      this.buildCelestialProps();
+    } else {
+      this.buildMeadowPillars();
+    }
+
+    this.resetAll();
+  }
+
+  private buildMeadowPillars(): void {
+    const stoneMat = this.track(new THREE.MeshStandardMaterial({
+      map: this.stoneTex.map,
+      bumpMap: this.stoneTex.bumpMap,
+      bumpScale: 0.22,
+      roughnessMap: this.stoneTex.roughnessMap,
+      roughness: 0.9,
+      metalness: 0.04,
+      color: 0xffffff,
+    }));
+    const darkStoneMat = this.track(new THREE.MeshStandardMaterial({
+      map: this.stoneTex.map,
+      bumpMap: this.stoneTex.bumpMap,
+      bumpScale: 0.24,
+      roughnessMap: this.stoneTex.roughnessMap,
+      roughness: 0.94,
+      metalness: 0.05,
+      color: 0x8f8a7c,
+    }));
+    const mossMat = this.track(new THREE.MeshStandardMaterial({
+      color: 0x427034,
+      roughness: 0.96,
+      metalness: 0.0,
+    }));
+    const mossBrightMat = this.track(new THREE.MeshStandardMaterial({
+      color: 0x628e42,
+      roughness: 0.92,
+      metalness: 0.0,
+    }));
+
+    for (const spec of PILLAR_PLACEMENTS) {
+      const groundY = this.groundFn(spec.x, spec.z);
+      const group = new THREE.Group();
+      group.position.set(spec.x, groundY, spec.z);
+      group.rotation.set(spec.tilt * 0.4, spec.rotation, spec.tilt);
+
+      const contact = new THREE.Mesh(this.shadowGeo, this.shadowMat);
+      contact.position.y = 0.04;
+      group.add(contact);
+
+      const base1Geo = this.track(new THREE.BoxGeometry(spec.radius * 2.55, 0.72, spec.radius * 2.45));
+      const base1 = new THREE.Mesh(base1Geo, darkStoneMat);
+      base1.position.y = 0.34;
+      base1.castShadow = this.castShadow;
+      base1.receiveShadow = true;
+      group.add(base1);
+
+      const base2Geo = this.track(new THREE.BoxGeometry(spec.radius * 2.05, 0.62, spec.radius * 2.0));
+      const base2 = new THREE.Mesh(base2Geo, stoneMat);
+      base2.position.y = 0.98;
+      base2.rotation.y = 0.04;
+      base2.castShadow = this.castShadow;
+      base2.receiveShadow = true;
+      group.add(base2);
+
+      const shaftH = spec.height - 2.35;
+      const tiers = 4;
+      const tierH = shaftH / tiers;
+      for (let t = 0; t < tiers; t++) {
+        const taper = 1 - t * 0.045;
+        const w = spec.radius * 1.62 * taper;
+        const d = spec.radius * 1.54 * taper;
+        const bGeo = this.track(new THREE.BoxGeometry(w, tierH - 0.08, d));
+        const block = new THREE.Mesh(bGeo, t % 2 === 0 ? stoneMat : darkStoneMat);
+        block.position.set(
+          Math.sin(t * 2.1 + spec.x) * 0.08,
+          1.3 + tierH * (t + 0.5),
+          Math.cos(t * 1.7 + spec.z) * 0.05,
+        );
+        block.rotation.y = (t % 2 === 0 ? 1 : -1) * 0.03;
+        block.castShadow = this.castShadow;
+        block.receiveShadow = true;
+        group.add(block);
+      }
+
+      const runeMat = this.track(new THREE.MeshStandardMaterial({
+        map: this.stoneTex.runeMap,
+        emissiveMap: this.stoneTex.runeMap,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 0.95,
+        roughness: 0.4,
+        metalness: 0.2,
+      }));
+      const runeGeo = this.track(new THREE.BoxGeometry(spec.radius * 0.58, shaftH * 0.72, 0.14));
+      for (const side of [-1, 1]) {
+        const panel = new THREE.Mesh(runeGeo, runeMat);
+        panel.position.set(0, 1.35 + shaftH * 0.48, side * (spec.radius * 0.72));
+        group.add(panel);
+      }
+
+      const capGeo = this.track(new THREE.BoxGeometry(spec.radius * 2.15, 0.58, spec.radius * 2.05));
+      const capital = new THREE.Mesh(capGeo, stoneMat);
+      capital.position.y = 1.3 + shaftH + 0.28;
+      capital.castShadow = this.castShadow;
+      capital.receiveShadow = true;
+      group.add(capital);
+
+      const crown = new THREE.Mesh(this.sharedBoulderGeo, darkStoneMat);
+      crown.scale.set(spec.radius * 1.15, spec.radius * 0.62, spec.radius * 0.9);
+      crown.position.set(0.28, 1.3 + shaftH + 0.8, -0.15);
+      crown.castShadow = this.castShadow;
+      group.add(crown);
+
+      const mossCap = new THREE.Mesh(this.sharedMossGeo, mossBrightMat);
+      mossCap.scale.set(spec.radius * 0.95, 0.22, spec.radius * 0.8);
+      mossCap.position.set(-spec.radius * 0.36, 1.3 + shaftH + 0.58, spec.radius * 0.36);
+      group.add(mossCap);
+
+      const mossBase = new THREE.Mesh(this.sharedMossGeo, mossMat);
+      mossBase.scale.set(spec.radius * 0.85, 0.24, spec.radius * 0.7);
+      mossBase.position.set(spec.radius * 0.72, 0.7, spec.radius * 0.62);
+      group.add(mossBase);
+
+      this.registerProp(spec.id, spec.x, groundY, spec.z, spec.radius, spec.height, spec.tilt, group, runeMat);
+    }
+  }
+
+  private buildShibuyaProps(): void {
+    const steelMat = this.track(new THREE.MeshStandardMaterial({
+      color: 0x1e2433,
+      roughness: 0.38,
+      metalness: 0.82,
+    }));
+    const concreteMat = this.track(new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.86,
+      metalness: 0.1,
+    }));
+    const carGlassMat = this.track(new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.08,
+      metalness: 0.92,
+      envMapIntensity: 1.4,
+    }));
+    const wheelMat = this.track(new THREE.MeshStandardMaterial({
+      color: 0x0b0e14,
+      roughness: 0.85,
+      metalness: 0.12,
+    }));
+    const headlightMat = this.track(new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+    const taillightMat = this.track(new THREE.MeshBasicMaterial({ color: 0xf43f5e }));
+
+    const buildSedan = (id: string, x: number, z: number, rot: number, bodyHex: number) => {
+      const groundY = this.groundFn(x, z);
+      const group = new THREE.Group();
+      group.position.set(x, groundY, z);
+      group.rotation.y = rot;
+
+      const bodyMat = this.track(new THREE.MeshStandardMaterial({
+        color: bodyHex,
+        roughness: 0.26,
+        metalness: 0.78,
+        envMapIntensity: 1.3,
+      }));
+      const glowMat = this.track(new THREE.MeshStandardMaterial({
+        color: 0xf472b6,
+        emissive: 0xf472b6,
+        emissiveIntensity: 0.9,
+        roughness: 0.25,
+      }));
+
+      const chassisGeo = this.track(new THREE.BoxGeometry(2.05, 0.72, 4.45));
+      const chassis = new THREE.Mesh(chassisGeo, bodyMat);
+      chassis.position.y = 0.68;
+      chassis.castShadow = this.castShadow;
+      chassis.receiveShadow = true;
+
+      const cabinGeo = this.track(new THREE.BoxGeometry(1.78, 0.62, 2.25));
+      const cabin = new THREE.Mesh(cabinGeo, carGlassMat);
+      cabin.position.set(0, 1.32, -0.15);
+      cabin.castShadow = this.castShadow;
+
+      const roofGeo = this.track(new THREE.BoxGeometry(1.72, 0.12, 1.95));
+      const roof = new THREE.Mesh(roofGeo, bodyMat);
+      roof.position.set(0, 1.66, -0.15);
+
+      const wheelGeo = this.track(new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12));
+      wheelGeo.rotateZ(Math.PI / 2);
+      for (const sx of [-0.96, 0.96]) {
+        for (const sz of [-1.35, 1.35]) {
+          const w = new THREE.Mesh(wheelGeo, wheelMat);
+          w.position.set(sx, 0.36, sz);
+          group.add(w);
+        }
+      }
+
+      const lampGeo = this.track(new THREE.BoxGeometry(0.45, 0.16, 0.12));
+      for (const sx of [-0.65, 0.65]) {
+        const hl = new THREE.Mesh(lampGeo, headlightMat);
+        hl.position.set(sx, 0.72, 2.24);
+        const tl = new THREE.Mesh(lampGeo, taillightMat);
+        tl.position.set(sx, 0.74, -2.24);
+        group.add(hl, tl);
+      }
+
+      const stripGeo = this.track(new THREE.BoxGeometry(1.6, 0.08, 0.14));
+      const underGlow = new THREE.Mesh(stripGeo, glowMat);
+      underGlow.position.set(0, 0.28, 0);
+      group.add(chassis, cabin, roof, underGlow);
+
+      this.registerProp(id, x, groundY, z, 2.0, 2.0, 0, group, glowMat);
+    };
+
+    const buildGlassKiosk = (id: string, x: number, z: number, rot: number, neonHex: number) => {
+      const groundY = this.groundFn(x, z);
+      const group = new THREE.Group();
+      group.position.set(x, groundY, z);
+      group.rotation.y = rot;
+
+      const glassMat = this.track(new THREE.MeshStandardMaterial({
+        color: neonHex,
+        emissive: neonHex,
+        emissiveIntensity: 0.75,
+        transparent: true,
+        opacity: 0.68,
+        roughness: 0.08,
+        metalness: 0.65,
+      }));
+
+      const baseGeo = this.track(new THREE.BoxGeometry(3.8, 0.55, 2.2));
+      const base = new THREE.Mesh(baseGeo, concreteMat);
+      base.position.y = 0.275;
+      base.receiveShadow = true;
+
+      const paneGeo = this.track(new THREE.BoxGeometry(3.5, 3.2, 1.9));
+      const pane = new THREE.Mesh(paneGeo, glassMat);
+      pane.position.y = 2.15;
+
+      const roofGeo = this.track(new THREE.BoxGeometry(4.2, 0.42, 2.6));
+      const roof = new THREE.Mesh(roofGeo, steelMat);
+      roof.position.y = 3.92;
+      roof.castShadow = this.castShadow;
+
+      const signGeo = this.track(new THREE.BoxGeometry(3.6, 0.36, 0.22));
+      const sign = new THREE.Mesh(signGeo, glassMat);
+      sign.position.set(0, 4.35, 1.0);
+
+      const postGeo = this.track(new THREE.BoxGeometry(0.18, 3.8, 0.18));
+      for (const sx of [-1.75, 1.75]) {
+        for (const sz of [-0.95, 0.95]) {
+          const p = new THREE.Mesh(postGeo, steelMat);
+          p.position.set(sx, 2.1, sz);
+          group.add(p);
+        }
+      }
+      group.add(base, pane, roof, sign);
+
+      this.registerProp(id, x, groundY, z, 2.1, 4.6, 0, group, glassMat);
+    };
+
+    const buildBarrierLamp = (id: string, x: number, z: number, rot: number, neonHex: number) => {
+      const groundY = this.groundFn(x, z);
+      const group = new THREE.Group();
+      group.position.set(x, groundY, z);
+      group.rotation.y = rot;
+
+      const neonMat = this.track(new THREE.MeshStandardMaterial({
+        color: neonHex,
+        emissive: neonHex,
+        emissiveIntensity: 1.35,
+        roughness: 0.2,
+      }));
+
+      // Concrete Jersey Barrier + Tall Neon Streetlamp
+      const barGeo = this.track(new THREE.BoxGeometry(3.2, 1.05, 0.72));
+      const bar = new THREE.Mesh(barGeo, concreteMat);
+      bar.position.y = 0.525;
+      bar.castShadow = this.castShadow;
+      bar.receiveShadow = true;
+
+      const hazardGeo = this.track(new THREE.BoxGeometry(3.26, 0.18, 0.78));
+      const hazard = new THREE.Mesh(hazardGeo, neonMat);
+      hazard.position.y = 0.95;
+
+      const poleGeo = this.track(new THREE.CylinderGeometry(0.12, 0.16, 6.8, 8));
+      const pole = new THREE.Mesh(poleGeo, steelMat);
+      pole.position.set(0, 3.9, 0);
+
+      const armGeo = this.track(new THREE.BoxGeometry(1.9, 0.14, 0.14));
+      const arm = new THREE.Mesh(armGeo, steelMat);
+      arm.position.set(0.85, 7.2, 0);
+
+      const tubeGeo = this.track(new THREE.BoxGeometry(1.15, 0.18, 0.34));
+      const lamp = new THREE.Mesh(tubeGeo, neonMat);
+      lamp.position.set(1.3, 7.05, 0);
+
+      group.add(bar, hazard, pole, arm, lamp);
+      this.registerProp(id, x, groundY, z, 1.65, 7.2, 0, group, neonMat);
+    };
+
+    // 6 grounded urban props flanking the wet Shibuya Scramble intersection
+    buildSedan('shibuya_car_w', -10.2, 2.5, 0.28, 0x1e293b);
+    buildSedan('shibuya_car_e', 10.6, -4.5, -2.78, 0x7f1d1d);
+    buildGlassKiosk('shibuya_kiosk_nw', -13.5, -13.5, 0.25, 0x38e8ff);
+    buildGlassKiosk('shibuya_kiosk_ne', 13.5, -13.5, -0.25, 0xf472b6);
+    buildBarrierLamp('shibuya_lamp_w', -7.8, -8.8, 0.1, 0x38e8ff);
+    buildBarrierLamp('shibuya_lamp_e', 7.8, 7.2, -0.15, 0xfb923c);
+    void this.maxAnisotropy;
+  }
+
+  private buildCelestialProps(): void {
+    const vermilionMat = this.track(new THREE.MeshStandardMaterial({
+      color: 0xb91c1c,
+      roughness: 0.42,
+      metalness: 0.16,
+    }));
+    const darkSlateMat = this.track(new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.48,
+      metalness: 0.3,
+    }));
+    const stoneMat = this.track(new THREE.MeshStandardMaterial({
+      map: this.stoneTex.map,
+      bumpMap: this.stoneTex.bumpMap,
+      bumpScale: 0.22,
+      color: 0xc2b9a5,
+      roughness: 0.88,
+      metalness: 0.04,
+    }));
+
+    const buildToriiProp = (id: string, x: number, z: number, rot: number) => {
+      const groundY = this.groundFn(x, z);
+      const group = new THREE.Group();
+      group.position.set(x, groundY, z);
+      group.rotation.y = rot;
+
+      const glowMat = this.track(new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.9,
+        roughness: 0.32,
+        metalness: 0.82,
+      }));
+
+      const postGeo = this.track(new THREE.CylinderGeometry(0.26, 0.34, 6.2, 10));
+      for (const s of [-1, 1]) {
+        const p = new THREE.Mesh(postGeo, vermilionMat);
+        p.position.set(s * 2.15, 3.1, 0);
+        p.castShadow = this.castShadow;
+        group.add(p);
+      }
+      const kasagiGeo = this.track(new THREE.BoxGeometry(7.2, 0.52, 0.72));
+      const kasagi = new THREE.Mesh(kasagiGeo, vermilionMat);
+      kasagi.position.y = 6.1;
+
+      const capGeo = this.track(new THREE.BoxGeometry(7.8, 0.22, 0.92));
+      const cap = new THREE.Mesh(capGeo, darkSlateMat);
+      cap.position.y = 6.42;
+
+      const nukiGeo = this.track(new THREE.BoxGeometry(5.6, 0.34, 0.44));
+      const nuki = new THREE.Mesh(nukiGeo, vermilionMat);
+      nuki.position.y = 4.65;
+
+      const plaqueGeo = this.track(new THREE.BoxGeometry(0.76, 1.05, 0.18));
+      const plaque = new THREE.Mesh(plaqueGeo, glowMat);
+      plaque.position.set(0, 5.4, 0.08);
+
+      group.add(kasagi, cap, nuki, plaque);
+      this.registerProp(id, x, groundY, z, 2.2, 6.6, 0, group, glowMat);
+    };
+
+    const buildLanternProp = (id: string, x: number, z: number) => {
+      const groundY = this.groundFn(x, z);
+      const group = new THREE.Group();
+      group.position.set(x, groundY, z);
+
+      const fireMat = this.track(new THREE.MeshStandardMaterial({
+        color: 0xffd178,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.4,
+        roughness: 0.25,
+      }));
+
+      const baseGeo = this.track(new THREE.BoxGeometry(2.1, 0.75, 2.1));
+      const base = new THREE.Mesh(baseGeo, stoneMat);
+      base.position.y = 0.375;
+      base.castShadow = this.castShadow;
+
+      const shaftGeo = this.track(new THREE.CylinderGeometry(0.42, 0.56, 2.8, 6));
+      const shaft = new THREE.Mesh(shaftGeo, stoneMat);
+      shaft.position.y = 2.15;
+
+      const fireGeo = this.track(new THREE.BoxGeometry(0.92, 0.9, 0.92));
+      const fire = new THREE.Mesh(fireGeo, fireMat);
+      fire.position.y = 4.0;
+
+      const roofGeo = this.track(new THREE.ConeGeometry(1.48, 0.92, 4));
+      const roof = new THREE.Mesh(roofGeo, darkSlateMat);
+      roof.rotation.y = Math.PI / 4;
+      roof.position.y = 4.88;
+
+      group.add(base, shaft, fire, roof);
+      this.registerProp(id, x, groundY, z, 1.35, 5.4, 0, group, fireMat);
+    };
+
+    const buildObeliskProp = (id: string, x: number, z: number) => {
+      const groundY = this.groundFn(x, z);
+      const group = new THREE.Group();
+      group.position.set(x, groundY, z);
+
+      const runeMat = this.track(new THREE.MeshStandardMaterial({
+        map: this.stoneTex.runeMap,
+        emissiveMap: this.stoneTex.runeMap,
+        emissive: 0xfbbf24,
+        emissiveIntensity: 1.25,
+        roughness: 0.35,
+        metalness: 0.3,
+      }));
+
+      const plinthGeo = this.track(new THREE.CylinderGeometry(1.4, 1.75, 0.9, 6));
+      const plinth = new THREE.Mesh(plinthGeo, stoneMat);
+      plinth.position.y = 0.45;
+
+      const spireGeo = this.track(new THREE.CylinderGeometry(0.42, 1.05, 6.2, 6));
+      const spire = new THREE.Mesh(spireGeo, stoneMat);
+      spire.position.y = 4.0;
+      spire.castShadow = this.castShadow;
+
+      const bandGeo = this.track(new THREE.TorusGeometry(0.95, 0.1, 8, 24));
+      const band = new THREE.Mesh(bandGeo, runeMat);
+      band.rotation.x = Math.PI / 2;
+      band.position.y = 3.0;
+
+      const tipGeo = this.track(new THREE.OctahedronGeometry(0.65, 0));
+      const tip = new THREE.Mesh(tipGeo, runeMat);
+      tip.position.y = 7.72;
+
+      group.add(plinth, spire, band, tip);
+      this.registerProp(id, x, groundY, z, 1.45, 8.6, 0, group, runeMat);
+    };
+
+    buildToriiProp('celestial_torii_w', -12.5, -9.5, 0.55);
+    buildToriiProp('celestial_torii_e', 12.5, -9.5, -0.55);
+    buildLanternProp('celestial_lantern_sw', -14.8, 2.5);
+    buildLanternProp('celestial_lantern_se', 14.8, 2.5);
+    buildObeliskProp('celestial_obelisk_nw', -7.2, -14.8);
+    buildObeliskProp('celestial_obelisk_ne', 7.2, -14.8);
+  }
+
+  private registerProp(
+    id: string,
+    x: number,
+    groundY: number,
+    z: number,
+    radius: number,
+    height: number,
+    baseTilt: number,
+    group: THREE.Group,
+    runeMat: THREE.MeshStandardMaterial,
+  ): void {
+    this.propsGroup.add(group);
+    const collider: PillarCollider = {
+      id,
+      x,
+      z,
+      radius,
+      height,
+      intact: true,
+    };
+    this.colliders.push(collider);
+    this.pillars.push({
+      collider,
+      group,
+      runeMat,
+      hp: 100,
+      maxHp: 100,
+      hitFlash: 0,
+      shakeTimer: 0,
+      baseX: x,
+      baseY: groundY,
+      baseZ: z,
+      baseTilt,
+    });
   }
 
   public getColliders(): PillarCollider[] {
@@ -505,12 +882,70 @@ export class DestructionSystem {
     return { intact, total: this.pillars.length };
   }
 
+  public getDestroyedIds(): string[] {
+    const out: string[] = [];
+    for (const p of this.pillars) {
+      if (!p.collider.intact) out.push(p.collider.id);
+    }
+    return out;
+  }
+
+  public applyDestroyedIds(ids: string[]): { newlyShattered: number; restored: number } {
+    const target = new Set(ids);
+    let newlyShattered = 0;
+    let restored = 0;
+    const defaultGlowHex =
+      this.currentWorld === 'shibuya'
+        ? 0xf472b6
+        : this.currentWorld === 'celestial'
+          ? 0xfbbf24
+          : 0x38bdf8;
+    for (const p of this.pillars) {
+      const shouldBeDestroyed = target.has(p.collider.id);
+      if (shouldBeDestroyed && p.collider.intact) {
+        p.collider.intact = false;
+        p.hp = 0;
+        p.group.visible = false;
+        newlyShattered++;
+        this.spawnDebrisBurst(
+          p.baseX,
+          p.baseY + p.collider.height * 0.48,
+          p.baseZ,
+          p.collider.radius * 1.15,
+          p.collider.height * 0.55,
+          28,
+          0,
+          1,
+          16,
+        );
+      } else if (!shouldBeDestroyed && !p.collider.intact) {
+        p.collider.intact = true;
+        p.hp = p.maxHp;
+        p.hitFlash = 0;
+        p.shakeTimer = 0;
+        p.group.visible = true;
+        p.group.position.set(p.baseX, p.baseY, p.baseZ);
+        p.group.rotation.z = p.baseTilt;
+        p.runeMat.emissive.setHex(defaultGlowHex);
+        p.runeMat.emissiveIntensity = 0.95;
+        restored++;
+      }
+    }
+    return { newlyShattered, restored };
+  }
+
   public setGroundFn(fn: (x: number, z: number) => number): void {
     this.groundFn = fn;
     this.resetAll();
   }
 
   public resetAll(): void {
+    const defaultGlowHex =
+      this.currentWorld === 'shibuya'
+        ? 0xf472b6
+        : this.currentWorld === 'celestial'
+          ? 0xfbbf24
+          : 0x38bdf8;
     for (const p of this.pillars) {
       p.collider.intact = true;
       p.hp = p.maxHp;
@@ -520,7 +955,7 @@ export class DestructionSystem {
       p.group.visible = true;
       p.group.position.set(p.baseX, p.baseY, p.baseZ);
       p.group.rotation.z = p.baseTilt;
-      p.runeMat.emissive.setHex(0x38bdf8);
+      p.runeMat.emissive.setHex(defaultGlowHex);
       p.runeMat.emissiveIntensity = 0.95;
     }
     for (let i = 0; i < MAX_DEBRIS; i++) {
@@ -656,12 +1091,18 @@ export class DestructionSystem {
   }
 
   public update(dt: number, elapsed: number): void {
+    const defaultGlowHex =
+      this.currentWorld === 'shibuya'
+        ? 0xf472b6
+        : this.currentWorld === 'celestial'
+          ? 0xfbbf24
+          : 0x38bdf8;
     for (const p of this.pillars) {
       if (!p.collider.intact) continue;
       if (p.hitFlash > 0) {
         p.hitFlash = Math.max(0, p.hitFlash - dt);
       } else {
-        p.runeMat.emissive.lerp(_color.setHex(0x38bdf8), Math.min(1, dt * 4));
+        p.runeMat.emissive.lerp(_color.setHex(defaultGlowHex), Math.min(1, dt * 4));
         p.runeMat.emissiveIntensity = 0.78 + Math.sin(elapsed * 2.2 + p.baseX) * 0.24;
       }
       if (p.shakeTimer > 0) {
@@ -724,6 +1165,7 @@ export class DestructionSystem {
   }
 
   public dispose(): void {
+    this.clearBiomeProps();
     for (const d of this.disposables) d.dispose();
   }
 }

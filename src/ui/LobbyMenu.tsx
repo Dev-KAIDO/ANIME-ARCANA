@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Copy, Link2, LogOut, Radio, Shield, Swords, Users, X } from 'lucide-react';
 import type { MultiplayerHudState, WorldId } from '../types/game';
 import { WORLD_CONFIGS, WORLD_ORDER } from '../worlds/types';
@@ -12,6 +12,8 @@ interface LobbyMenuProps {
   open: boolean;
   worldId: WorldId;
   mp: MultiplayerHudState;
+  initialJoinCode?: string;
+  initialMode?: MultiplayerMode;
   onClose: () => void;
   onCreateRoom: (mode: MultiplayerMode, worldId: WorldId) => void;
   onJoinRoom: (code: string, mode: MultiplayerMode, worldId: WorldId) => void;
@@ -24,6 +26,8 @@ export function LobbyMenu({
   open,
   worldId,
   mp,
+  initialJoinCode = '',
+  initialMode,
   onClose,
   onCreateRoom,
   onJoinRoom,
@@ -31,22 +35,49 @@ export function LobbyMenu({
   onEnterArena,
   onSwitchMode,
 }: LobbyMenuProps) {
-  const [selectedMode, setSelectedMode] = useState<MultiplayerMode>(mp.mode);
+  const [selectedMode, setSelectedMode] = useState<MultiplayerMode>(initialMode ?? mp.mode);
   const [selectedWorld, setSelectedWorld] = useState<WorldId>(worldId);
-  const [joinCode, setJoinCode] = useState('');
+  const [joinCode, setJoinCode] = useState(() => sanitizeRoomCode(initialJoinCode));
   const [copied, setCopied] = useState<'code' | 'link' | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setSelectedWorld(worldId);
+    if (initialMode) setSelectedMode(initialMode);
+    if (initialJoinCode) setJoinCode(sanitizeRoomCode(initialJoinCode));
+  }, [open, worldId, initialMode, initialJoinCode]);
 
   if (!open) return null;
 
   const isInRoom = mp.status !== 'offline' && mp.status !== 'error';
 
   const copyText = async (text: string, kind: 'code' | 'link') => {
+    let ok = false;
     try {
-      await navigator.clipboard.writeText(text);
-      setCopied(kind);
-      window.setTimeout(() => setCopied(null), 1600);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
     } catch {
-      setCopied(null);
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopied(kind);
+      window.setTimeout(() => setCopied(null), 1800);
     }
   };
 
@@ -194,7 +225,7 @@ export function LobbyMenu({
                   className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300/35 bg-sky-500/18 px-3 py-1.5 text-[11px] font-semibold text-sky-100 transition-colors hover:bg-sky-500/28"
                 >
                   {copied === 'link' ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Link2 className="h-3.5 w-3.5" />}
-                  {copied === 'link' ? 'Link Copied' : 'Invite Link'}
+                  {copied === 'link' ? 'Link Copied!' : 'Copy Invite Link'}
                 </button>
               </div>
             </div>

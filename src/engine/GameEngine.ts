@@ -29,6 +29,7 @@ import {
 import { createInitialPlayerState, PLAYER_EYE_HEIGHT, stepPlayerPhysics, type PlayerState } from './PlayerPhysics';
 import { DestructionSystem } from './DestructionSystem';
 import { PlayerRig } from './PlayerRig';
+import { AssetLoader } from './AssetLoader';
 import { MeadowRuinsWorld } from '../worlds/MeadowRuinsWorld';
 import { ShibuyaCityWorld } from '../worlds/ShibuyaCityWorld';
 import { CelestialPeaksWorld } from '../worlds/CelestialPeaksWorld';
@@ -89,6 +90,7 @@ export class GameEngine {
   private activeWorld: ArcanaWorld;
   private readonly maxAniso: number;
   private readonly destruction: DestructionSystem;
+  private readonly assetLoader = new AssetLoader();
   private readonly playerRig: PlayerRig;
   private readonly vfx: SpellVFXManager;
   private readonly bossManager: BossManager;
@@ -106,6 +108,7 @@ export class GameEngine {
   private mpMatchWinner: 'me' | 'peer' | null = null;
   private mpSyncAccum = 0;
   private mpBossSyncAccum = 0;
+  private lastSyncedDestroyedKey = '';
   private mpRoundResetTimer = 0;
   private readonly audio = new AudioSynth();
   private readonly handTracker = new HandTracker();
@@ -151,6 +154,9 @@ export class GameEngine {
   private cooldowns = createInitialCooldowns();
   private isCharging = false;
   private chargeProgress = 0;
+  private bufferedSpellId: SpellId | null = null;
+  private bufferedSpellTimer = 0;
+  private anticipationGesture: string = 'none';
   private hitstopTimer = 0;
   private trauma = 0;
   private isPointerLocked = false;
@@ -283,7 +289,7 @@ export class GameEngine {
     this.scene.add(this.activeWorld.root);
 
     this.destruction = new DestructionSystem(this.maxAniso, !this.isSoftwareGl);
-    this.destruction.setGroundFn((x, z) => this.activeWorld.getGroundHeight(x, z));
+    this.destruction.setWorld(this.worldId, (x, z) => this.activeWorld.getGroundHeight(x, z));
     this.scene.add(this.destruction.root);
     this.applyWorldEnvironment(this.activeWorld);
     this.audio.setAmbientWorld(this.worldId);
@@ -300,6 +306,8 @@ export class GameEngine {
 
     this.remoteRig = new RemoteFighterRig();
     this.scene.add(this.remoteRig.group);
+
+    this.loadOptionalGlbAssets();
 
     this.mp = new PeerMultiplayer({
       onStatusChange: (status, err) => {
@@ -330,6 +338,7 @@ export class GameEngine {
         }
         if (role === 'host') {
           this.mp.send({ type: 'world_sync', worldId: this.worldId, mode: this.mpMode });
+          this.sendDestructSync(true);
         }
         this.emitHud();
       },
@@ -355,13 +364,64 @@ export class GameEngine {
         0.92,
       );
       this.composer.addPass(this.bloomPass);
-      this.renderer.compile(this.scene, this.camera);
+      this.vfx.prewarmShaders(this.renderer, this.scene, this.camera);
     }
 
     this.bindEvents();
     this.lastTime = performance.now();
     this.emitHud();
     this.tick();
+  }
+
+  private loadOptionalGlbAssets(): void {
+    void this.assetLoader.loadModel('fps_hands').then((rig) => {
+      if (!rig) return;
+      if (this.disposed) {
+        rig.dispose();
+        return;
+      }
+      this.playerRig.attachGlbHands(rig);
+    });
+    void this.assetLoader.loadModel('player_fighter').then((rig) => {
+      if (!rig) return;
+      if (this.disposed) {
+        rig.dispose();
+        return;
+      }
+      this.playerRig.attachGlbFighter(rig);
+    });
+    void this.assetLoader.loadModel('kon_fox').then((rig) => {
+      if (!rig) return;
+      if (this.disposed) {
+        rig.dispose();
+        return;
+      }
+      this.vfx.attachKonGlb(rig);
+    });
+    void this.assetLoader.loadModel('boss_colossus').then((rig) => {
+      if (!rig) return;
+      if (this.disposed) {
+        rig.dispose();
+        return;
+      }
+      this.bossManager.attachBossGlb('stone_colossus', rig);
+    });
+    void this.assetLoader.loadModel('boss_sovereign').then((rig) => {
+      if (!rig) return;
+      if (this.disposed) {
+        rig.dispose();
+        return;
+      }
+      this.bossManager.attachBossGlb('cursed_sovereign', rig);
+    });
+    void this.assetLoader.loadModel('boss_calamity').then((rig) => {
+      if (!rig) return;
+      if (this.disposed) {
+        rig.dispose();
+        return;
+      }
+      this.bossManager.attachBossGlb('sky_calamity', rig);
+    });
   }
 
   public attachPipElements(canvas: HTMLCanvasElement | null, video: HTMLVideoElement | null): void {
@@ -489,6 +549,7 @@ export class GameEngine {
     this.isCharging = false;
     this.chargeProgress = 0;
     this.audio.stopCharge();
+    this.sendDestructSync(true);
     this.emitHud();
   }
 
@@ -551,7 +612,7 @@ export class GameEngine {
         this.comboCount += isCrit ? 3 : 1;
         this.maxCombo = Math.max(this.maxCombo, this.comboCount);
         this.comboTimer = 4.5;
-        if (isCrit) this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
+        if (isCrit) this.hitstopTimer = Math.max(this.hitstopTimer, 0.028);
         if (isKill) {
           this.stageOutcome = 'victory';
           this.audio.playVictory();
@@ -576,7 +637,7 @@ export class GameEngine {
           this.comboCount += 4;
           this.maxCombo = Math.max(this.maxCombo, this.comboCount);
           this.comboTimer = 5.0;
-          this.hitstopTimer = Math.max(this.hitstopTimer, 0.055);
+          this.hitstopTimer = Math.max(this.hitstopTimer, 0.028);
           this.trauma = Math.min(1, this.trauma + 0.45);
           this.audio.playParry();
           this.triggerImpactFlash('#38e8ff', 65, 5.5);
@@ -609,7 +670,7 @@ export class GameEngine {
     this.scene.add(this.activeWorld.root);
     this.applyWorldEnvironment(this.activeWorld);
     this.audio.setAmbientWorld(nextId);
-    this.destruction.setGroundFn((x, z) => this.activeWorld.getGroundHeight(x, z));
+    this.destruction.setWorld(nextId, (x, z) => this.activeWorld.getGroundHeight(x, z));
     this.vfx.reset();
     this.cooldowns = createInitialCooldowns();
     this.aura = this.maxAura;
@@ -632,7 +693,11 @@ export class GameEngine {
       this.bossManager.clear();
     }
     if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
+      this.vfx.prewarmShaders(this.renderer, this.scene, this.camera);
+    }
+    if (this.mp.isConnected() && this.mp.getRole() === 'host') {
+      this.mp.send({ type: 'world_sync', worldId: this.worldId, mode: this.mpMode });
+      this.sendDestructSync(true);
     }
     this.emitHud();
   }
@@ -700,7 +765,14 @@ export class GameEngine {
   public triggerSpellCastNow(spellId?: SpellId): void {
     const id = spellId ?? this.activeSpellId;
     this.activeSpellId = id;
-    if (!canCastSpell(id, this.aura, this.cooldowns)) return;
+    if (!canCastSpell(id, this.aura, this.cooldowns)) {
+      // 120ms input buffer so casts pressed just before cooldown clears fire instantly
+      this.bufferedSpellId = id;
+      this.bufferedSpellTimer = 0.12;
+      return;
+    }
+    this.bufferedSpellId = null;
+    this.bufferedSpellTimer = 0;
     this.fireSpell(id);
   }
 
@@ -713,8 +785,8 @@ export class GameEngine {
     this.chargeProgress = 0;
     this.audio.playSpellCast(spellId);
 
-    this.trauma = Math.min(1, this.trauma + spell.cameraShake * 0.72);
-    if (spell.hitstop > 0) this.hitstopTimer = Math.max(this.hitstopTimer, spell.hitstop);
+    this.trauma = Math.min(1, this.trauma + spell.cameraShake * 0.65);
+    // Impact-only hitstop: never freeze the camera during cast startup
     if (spell.triggersThirdPerson) {
       this.autoThirdPersonTimer = Math.max(this.autoThirdPersonTimer, 2.8);
     }
@@ -748,7 +820,7 @@ export class GameEngine {
             this.comboCount += hitCount + shatteredCount * 2;
             this.comboTimer = 4.5;
             this.trauma = Math.min(1, this.trauma + shake);
-            if (hitstop > 0) this.hitstopTimer = Math.max(this.hitstopTimer, hitstop);
+            if (hitstop > 0) this.hitstopTimer = Math.max(this.hitstopTimer, Math.min(0.028, hitstop));
           }
         },
         onImpactFlash: (hexColor, durationMs, fovKick) => {
@@ -846,6 +918,21 @@ export class GameEngine {
     this.player.vz = 0;
     this.player.yaw = role === 'guest' ? Math.PI : 0;
     this.destruction.resetAll();
+    this.sendDestructSync(true);
+  }
+
+  private sendDestructSync(force: boolean): void {
+    if (!this.mp.isConnected() || this.mp.getRole() !== 'host') return;
+    const destroyedIds = this.destruction.getDestroyedIds();
+    const key = `${this.worldId}:${destroyedIds.slice().sort().join(',')}`;
+    if (!force && key === this.lastSyncedDestroyedKey) return;
+    this.lastSyncedDestroyedKey = key;
+    this.mp.send({
+      type: 'destruct_sync',
+      seq: this.mp.nextSeq(),
+      worldId: this.worldId,
+      destroyedIds,
+    });
   }
 
   private handleSpellCombatImpact(spellId: SpellId, pos: THREE.Vector3, radius: number, damage: number): void {
@@ -965,6 +1052,13 @@ export class GameEngine {
         this.setGameMode(msg.mode === 'coop' ? 'campaign' : 'sandbox');
         break;
       }
+      case 'destruct_sync': {
+        if (msg.worldId === this.worldId) {
+          this.destruction.applyDestroyedIds(msg.destroyedIds);
+          this.emitHud();
+        }
+        break;
+      }
       case 'state': {
         this.mpPeerHp = msg.hp;
         this.mpPeerAegis = msg.aegis;
@@ -1028,7 +1122,29 @@ export class GameEngine {
       }
       case 'boss_sync': {
         if (this.mp.getRole() === 'guest') {
-          this.bossManager.applyNetworkState(msg.hp, msg.maxHp, msg.phase, msg.alive, msg.x, msg.y, msg.z);
+          this.bossManager.applyNetworkState(
+            msg.hp,
+            msg.maxHp,
+            msg.phase,
+            msg.alive,
+            msg.x,
+            msg.y,
+            msg.z,
+            () => {
+              this.trauma = Math.min(1, this.trauma + 0.65);
+              this.triggerImpactFlash('#ff2a55', 75, 5);
+              this.audio.playBossPhase2();
+              this.popups.push({
+                id: this.nextPopupId++,
+                worldPos: new THREE.Vector3(msg.x, msg.y + 7, msg.z),
+                text: 'PHASE II',
+                color: '#ff3b5c',
+                kind: 'crit',
+                age: 0,
+                maxAge: 1.4,
+              });
+            },
+          );
           if (!msg.alive && this.stageOutcome === 'none') {
             this.stageOutcome = 'victory';
             this.audio.playVictory();
@@ -1276,14 +1392,18 @@ export class GameEngine {
   };
 
   private startSpellCharge(): void {
-    if (!canCastSpell(this.activeSpellId, this.aura, this.cooldowns)) return;
+    if (!canCastSpell(this.activeSpellId, this.aura, this.cooldowns)) {
+      this.bufferedSpellId = this.activeSpellId;
+      this.bufferedSpellTimer = 0.12;
+      return;
+    }
     const spell = getSpellById(this.activeSpellId);
     if (spell.castMode === 'instant') {
       this.fireSpell(this.activeSpellId);
       return;
     }
     this.isCharging = true;
-    this.chargeProgress = 0.12;
+    this.chargeProgress = 0.18;
     this.audio.startCharge(this.activeSpellId);
   }
 
@@ -1369,6 +1489,18 @@ export class GameEngine {
     // Regenerate Aura smoothly & tick cooldowns
     this.aura = Math.min(this.maxAura, this.aura + dt * 11.5);
     this.cooldowns = tickCooldowns(this.cooldowns, dt);
+    // Execute 120ms buffered cast the instant its cooldown/aura clears
+    if (this.bufferedSpellId && this.bufferedSpellTimer > 0) {
+      this.bufferedSpellTimer = Math.max(0, this.bufferedSpellTimer - dt);
+      if (canCastSpell(this.bufferedSpellId, this.aura, this.cooldowns)) {
+        const queued = this.bufferedSpellId;
+        this.bufferedSpellId = null;
+        this.bufferedSpellTimer = 0;
+        this.fireSpell(queued);
+      } else if (this.bufferedSpellTimer === 0) {
+        this.bufferedSpellId = null;
+      }
+    }
     if (this.comboTimer > 0) {
       this.comboTimer = Math.max(0, this.comboTimer - dt);
       if (this.comboTimer === 0) this.comboCount = 0;
@@ -1419,6 +1551,8 @@ export class GameEngine {
       this.destruction.getColliders(),
       simDt,
       (x, z) => this.activeWorld.getGroundHeight(x, z),
+      this.activeWorld.getPlatforms?.() ?? [],
+      this.activeWorld.getUpdrafts?.() ?? [],
     );
     this.jumpJustPressed = false;
     this.dashJustPressed = false;
@@ -1427,6 +1561,10 @@ export class GameEngine {
     if (events.doubleJumped) {
       this.audio.playJump(true);
       this.autoThirdPersonTimer = Math.max(this.autoThirdPersonTimer, 0.85);
+    }
+    if (events.updrafted) {
+      this.audio.playJump(true);
+      this.fovKick = Math.min(10, this.fovKick + 4.5);
     }
     if (events.dashed) {
       this.audio.playDash();
@@ -1531,7 +1669,25 @@ export class GameEngine {
         this.detectedGesture = frame.detection;
         const stab = this.gestureStabilizer.update(frame.detection, dt * 1000);
         this.stabilityProgress = stab.stabilityProgress;
+        // Immediate frame-1 visual/audio anticipation when a valid hand sign starts locking
+        if (
+          frame.detection.gesture !== 'none' &&
+          frame.detection.spellId &&
+          stab.stabilityProgress > 0 &&
+          stab.stabilityProgress < 1 &&
+          this.anticipationGesture !== frame.detection.gesture
+        ) {
+          this.anticipationGesture = frame.detection.gesture;
+          this.chargeProgress = Math.max(this.chargeProgress, 0.2);
+          this.audio.startCharge(frame.detection.spellId);
+        } else if (frame.detection.gesture === 'none') {
+          if (this.anticipationGesture !== 'none') {
+            this.anticipationGesture = 'none';
+            if (!this.isCharging) this.audio.stopCharge();
+          }
+        }
         if (stab.justConfirmed && stab.confirmedSpellId) {
+          this.anticipationGesture = 'none';
           this.selectSpell(stab.confirmedSpellId);
           this.triggerSpellCastNow(stab.confirmedSpellId);
         }
@@ -1585,7 +1741,7 @@ export class GameEngine {
             this.comboCount += hitCount + shatteredCount * 2;
             this.comboTimer = 4.5;
             this.trauma = Math.min(1, this.trauma + hitShake);
-            if (hitstop > 0) this.hitstopTimer = Math.max(this.hitstopTimer, hitstop);
+            if (hitstop > 0) this.hitstopTimer = Math.max(this.hitstopTimer, Math.min(0.028, hitstop));
           }
         },
         onImpactFlash: (hexColor, durationMs, fovKick) => {
@@ -1632,6 +1788,9 @@ export class GameEngine {
           aegis: this.vfx.getAegisRemaining() > 0,
           wallRunning: this.player.isWallRunning,
         });
+      }
+      if (this.mp.getRole() === 'host') {
+        this.sendDestructSync(false);
       }
       if (this.mpMode === 'coop' && this.mp.getRole() === 'host') {
         this.mpBossSyncAccum += dt;
@@ -1707,6 +1866,7 @@ export class GameEngine {
       comboRank: computeComboRank(this.comboCount),
       comboTimer: this.comboTimer,
       fps: this.fps,
+      isSoftwareGl: this.isSoftwareGl,
       cameraMode: this.cameraMode,
       quality: this.quality,
       worldId: this.worldId,
@@ -1810,6 +1970,7 @@ export class GameEngine {
     this.bossManager.dispose();
     this.playerRig.dispose();
     this.vfx.dispose();
+    this.assetLoader.dispose();
     this.composer?.dispose();
     this.renderer.dispose();
     if (this.impactFlashEl.parentElement === this.container) {

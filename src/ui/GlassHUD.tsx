@@ -187,7 +187,12 @@ export function GlassHUD({
               <span className="h-3 w-px bg-white/15" aria-hidden="true" />
 
               <span className="font-mono-hud text-[10px] text-slate-100">
-                {hud.pillarsRemaining}/{hud.totalPillars} Pillars
+                {hud.pillarsRemaining}/{hud.totalPillars}{' '}
+                {hud.worldId === 'shibuya'
+                  ? 'Structures'
+                  : hud.worldId === 'celestial'
+                    ? 'Shrines'
+                    : 'Pillars'}
                 <span className="mx-1.5 text-white/35">·</span>
                 <span className="text-amber-200">{hud.score}</span>
               </span>
@@ -298,7 +303,8 @@ export function GlassHUD({
         </div>
 
         {/* Top-Right: Frosted Glass Utility Controls */}
-        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
+        <div className="pointer-events-auto flex flex-col items-end gap-1.5">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
           <button
             type="button"
             tabIndex={-1}
@@ -415,6 +421,16 @@ export function GlassHUD({
           >
             <Pause className="h-3.5 w-3.5" />
           </button>
+          </div>
+          {hud.isSoftwareGl && (
+            <div
+              className={`hidden items-center gap-1.5 border-amber-300/35 px-2.5 py-1 text-[10px] font-medium text-amber-200 md:flex whitespace-nowrap ${GLASS_PILL}`}
+              role="status"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-300" aria-hidden="true" />
+              <span>Software WebGL · Enable Hardware Acceleration</span>
+            </div>
+          )}
         </div>
       </div>
 

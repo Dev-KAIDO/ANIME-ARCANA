@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { QualityLevel } from '../types/game';
+import type { PlatformCollider, QualityLevel, UpdraftZone } from '../types/game';
 import { createPaintedStoneTextures } from '../engine/DestructionSystem';
 import { WORLD_CONFIGS, type ArcanaWorld, type WorldEnvironmentConfig } from './types';
 
@@ -231,6 +231,9 @@ export class CelestialPeaksWorld implements ArcanaWorld {
   private readonly cloudSeaMat: THREE.ShaderMaterial;
   private readonly waterfallMats: THREE.ShaderMaterial[] = [];
   private readonly floatingIslands: Array<{ group: THREE.Group; baseY: number; phase: number }> = [];
+  private readonly updrafts: UpdraftZone[] = [];
+  private readonly updraftRings: THREE.Mesh[] = [];
+  private readonly platforms: PlatformCollider[] = [];
   private readonly petalPoints: THREE.Points;
   private readonly petalBase: Float32Array;
   private readonly disposables: Array<{ dispose: () => void }> = [];
@@ -392,14 +395,124 @@ export class CelestialPeaksWorld implements ArcanaWorld {
     this.root.add(innerRing);
     this.disposables.push(ringGeo, innerRingGeo);
 
-    // Billowing Golden Cloud Sea drifting beneath the sanctuary peaks
+    // Billowing Golden Cloud Sea + lower mist bank drifting beneath the sanctuary peaks
     this.cloudSeaMat = createCloudSeaMaterial();
     const cloudGeo = new THREE.PlaneGeometry(240, 240, 28, 28);
     const cloudSea = new THREE.Mesh(cloudGeo, this.cloudSeaMat);
     cloudSea.rotation.x = -Math.PI / 2;
     cloudSea.position.y = -11;
-    this.root.add(cloudSea);
+    const lowMist = new THREE.Mesh(cloudGeo, this.cloudSeaMat);
+    lowMist.rotation.x = -Math.PI / 2;
+    lowMist.position.y = -18;
+    lowMist.scale.setScalar(1.3);
+    this.root.add(cloudSea, lowMist);
     this.disposables.push(cloudGeo, this.cloudSeaMat);
+
+    // Sculpted distant karst mountain ridge ring framing the golden cloud sea (zero geometric cones!)
+    const ridgeGeo = new THREE.RingGeometry(82, 168, 84, 5);
+    ridgeGeo.rotateX(-Math.PI / 2);
+    const rPos = ridgeGeo.attributes.position as THREE.BufferAttribute;
+    const rCol = new Float32Array(rPos.count * 3);
+    const tmpC = new THREE.Color();
+    for (let i = 0; i < rPos.count; i++) {
+      const rx = rPos.getX(i);
+      const rz = rPos.getZ(i);
+      const dist = Math.hypot(rx, rz);
+      const ang = Math.atan2(rz, rx);
+      const t = THREE.MathUtils.clamp((dist - 82) / 86, 0, 1);
+      const n1 = Math.sin(ang * 6 + 0.8) * 0.5 + 0.5;
+      const n2 = Math.sin(ang * 11 - 1.4) * 0.5 + 0.5;
+      const n3 = Math.cos(ang * 19 + 2.1) * 0.5 + 0.5;
+      const h = Math.sin(t * Math.PI) * (Math.pow(n1 * 0.5 + n2 * 0.3 + n3 * 0.2, 1.4) * 48 + 14) - 20;
+      rPos.setY(i, h);
+      const hNorm = THREE.MathUtils.clamp((h + 20) / 60, 0, 1);
+      tmpC.setRGB(0.36 + hNorm * 0.42, 0.38 + hNorm * 0.32, 0.44 + hNorm * 0.24);
+      rCol[i * 3] = tmpC.r;
+      rCol[i * 3 + 1] = tmpC.g;
+      rCol[i * 3 + 2] = tmpC.b;
+    }
+    ridgeGeo.setAttribute('color', new THREE.BufferAttribute(rCol, 3));
+    ridgeGeo.computeVertexNormals();
+    const ridgeMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.96,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    });
+    const ridgeMesh = new THREE.Mesh(ridgeGeo, ridgeMat);
+    this.root.add(ridgeMesh);
+    this.disposables.push(ridgeGeo, ridgeMat);
+
+    // Glowing Updraft Wind Rings + Elevated Walkable Sky-Terrace Platforms for aerial boss combat!
+    const updraftSpots: Array<[string, number, number]> = [
+      ['updraft_w', -18.5, -2.5],
+      ['updraft_e', 18.5, -2.5],
+      ['updraft_n', 0, -24.5],
+    ];
+    const windRingGeo = new THREE.TorusGeometry(2.15, 0.085, 10, 32);
+    windRingGeo.rotateX(Math.PI / 2);
+    const windRingMat = new THREE.MeshBasicMaterial({
+      color: 0x38e8ff,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const goldWindMat = new THREE.MeshBasicMaterial({
+      color: 0xfde68a,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.disposables.push(windRingGeo, windRingMat, goldWindMat);
+
+    updraftSpots.forEach(([id, ux, uz]) => {
+      this.updrafts.push({
+        id,
+        x: ux,
+        z: uz,
+        baseY: 0,
+        radius: 3.3,
+        height: 16,
+        boostVy: 16.5,
+      });
+      for (let k = 0; k < 3; k++) {
+        const ring = new THREE.Mesh(windRingGeo, k % 2 === 0 ? windRingMat : goldWindMat);
+        ring.position.set(ux, 0.8 + k * 2.8, uz);
+        ring.userData = { baseY: 0.8, offset: k * 2.8, maxH: 10.5 };
+        this.root.add(ring);
+        this.updraftRings.push(ring);
+      }
+    });
+
+    const terraceSpecs: Array<[string, number, number, number, number, number]> = [
+      ['terrace_w', -22, -13, 8, 7.2, 8],
+      ['terrace_e', 22, -13, 8, 7.2, 8],
+      ['terrace_n', 0, -31, 10, 9.8, 7],
+    ];
+    for (const [id, tx, tz, tw, ty, td] of terraceSpecs) {
+      const tGeo = new THREE.BoxGeometry(tw, 1.2, td);
+      const tMesh = new THREE.Mesh(tGeo, plateauMat);
+      tMesh.position.set(tx, ty - 0.6, tz);
+      tMesh.receiveShadow = true;
+      tMesh.castShadow = castShadow;
+      const trimGeo = new THREE.BoxGeometry(tw + 0.3, 0.25, td + 0.3);
+      const trim = new THREE.Mesh(trimGeo, goldMat);
+      trim.position.set(tx, ty - 0.12, tz);
+      this.root.add(tMesh, trim);
+      this.disposables.push(tGeo, trimGeo);
+      this.platforms.push({
+        id,
+        minX: tx - tw * 0.5,
+        maxX: tx + tw * 0.5,
+        minZ: tz - td * 0.5,
+        maxZ: tz + td * 0.5,
+        topY: ty,
+        bottomY: ty - 1.2,
+        wallRunnable: false,
+      });
+    }
 
     // Helper: Build iconic Vermilion Torii Gate
     const buildTorii = (scale = 1): THREE.Group => {
@@ -629,6 +742,14 @@ export class CelestialPeaksWorld implements ArcanaWorld {
     return 0;
   }
 
+  public getPlatforms(): PlatformCollider[] {
+    return this.platforms;
+  }
+
+  public getUpdrafts(): UpdraftZone[] {
+    return this.updrafts;
+  }
+
   public setQuality(quality: QualityLevel): void {
     this.petalPoints.visible = quality !== 'low';
   }
@@ -642,6 +763,16 @@ export class CelestialPeaksWorld implements ArcanaWorld {
 
     for (const isl of this.floatingIslands) {
       isl.group.position.y = isl.baseY + Math.sin(elapsed * 0.55 + isl.phase) * 0.9;
+    }
+
+    for (let i = 0; i < this.updraftRings.length; i++) {
+      const r = this.updraftRings[i];
+      const { baseY, offset, maxH } = r.userData as { baseY: number; offset: number; maxH: number };
+      const cycle = ((elapsed * 4.2 + offset) % maxH) / maxH;
+      r.position.y = baseY + cycle * maxH;
+      const sc = 0.72 + Math.sin(cycle * Math.PI) * 0.45;
+      r.scale.set(sc, sc, sc);
+      r.rotation.z = elapsed * 2.2 + i;
     }
 
     const posAttr = this.petalPoints.geometry.getAttribute('position') as THREE.BufferAttribute;

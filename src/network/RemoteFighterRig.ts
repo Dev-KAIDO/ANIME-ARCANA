@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { SpellId } from '../types/game';
 import { getSpellById } from '../spells/SpellRegistry';
 import { interpolateTransform, type MultiplayerMode } from './multiplayerLogic';
+import type { LoadedModelRig } from '../engine/AssetLoader';
 
 export class RemoteFighterRig {
   public readonly group = new THREE.Group();
@@ -14,6 +15,8 @@ export class RemoteFighterRig {
   private readonly badgeSprite: THREE.Sprite;
   private readonly badgeCanvas: HTMLCanvasElement;
   private readonly badgeTex: THREE.CanvasTexture;
+  private readonly fallbackParts: THREE.Object3D[] = [];
+  private glbFighter: LoadedModelRig | null = null;
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
   private current = { x: 0, y: 0, z: -12, yaw: 0 };
@@ -50,29 +53,31 @@ export class RemoteFighterRig {
       roughness: 0.5,
     });
 
-    const torsoGeo = new THREE.CylinderGeometry(0.42, 0.28, 1.05, 8);
+    const torsoGeo = new THREE.CapsuleGeometry(0.24, 0.56, 8, 16);
     const torso = new THREE.Mesh(torsoGeo, cloakMat);
-    torso.position.y = 1.15;
+    torso.scale.set(1.18, 1.0, 0.72);
+    torso.position.y = 1.2;
 
-    const sashGeo = new THREE.TorusGeometry(0.32, 0.06, 6, 16);
+    const sashGeo = new THREE.TorusGeometry(0.27, 0.04, 8, 20);
     const sash = new THREE.Mesh(sashGeo, this.trimMat);
-    sash.position.y = 0.85;
+    sash.position.y = 0.88;
     sash.rotation.x = Math.PI * 0.5;
 
-    const headGeo = new THREE.SphereGeometry(0.24, 14, 12);
+    const headGeo = new THREE.SphereGeometry(0.18, 16, 14);
     const head = new THREE.Mesh(headGeo, skinMat);
-    head.position.y = 1.88;
+    head.scale.set(0.92, 1.06, 0.96);
+    head.position.y = 1.8;
 
-    const hairGeo = new THREE.ConeGeometry(0.28, 0.36, 7);
+    const hairGeo = new THREE.SphereGeometry(0.22, 16, 14, 0, Math.PI * 2, 0, Math.PI * 0.72);
     const hair = new THREE.Mesh(hairGeo, hairMat);
-    hair.position.set(0, 2.02, 0.04);
-    hair.rotation.x = 0.35;
+    hair.position.set(0, 1.82, 0.03);
+    hair.rotation.x = 0.28;
 
-    const legGeo = new THREE.CylinderGeometry(0.11, 0.08, 0.78, 6);
+    const legGeo = new THREE.CapsuleGeometry(0.082, 0.56, 6, 12);
     const lLeg = new THREE.Mesh(legGeo, cloakMat);
-    lLeg.position.set(-0.16, 0.39, 0);
+    lLeg.position.set(-0.14, 0.42, 0);
     const rLeg = lLeg.clone();
-    rLeg.position.x = 0.16;
+    rLeg.position.x = 0.14;
 
     const capeGeo = new THREE.PlaneGeometry(0.95, 1.35, 2, 3);
     capeGeo.translate(0, -0.62, 0);
@@ -133,11 +138,19 @@ export class RemoteFighterRig {
     this.badgeSprite.scale.set(2.4, 0.68, 1);
 
     this.group.add(torso, sash, head, hair, lLeg, rLeg, this.cape, groundRing, this.auraOrb, this.aegisDome, this.badgeSprite);
+    this.fallbackParts.push(torso, sash, head, hair, lLeg, rLeg, this.cape);
     this.disposables.push(
       cloakMat, this.trimMat, skinMat, hairMat, capeMat, this.auraMat, aegisMat, spriteMat, this.badgeTex,
       torsoGeo, sashGeo, headGeo, hairGeo, legGeo, capeGeo, groundRingGeo, auraGeo, aegisGeo,
     );
     this.redrawBadge();
+  }
+
+  public attachGlbFighter(rig: LoadedModelRig): void {
+    if (this.glbFighter) this.group.remove(this.glbFighter.scene);
+    this.glbFighter = rig;
+    for (const part of this.fallbackParts) part.visible = false;
+    this.group.add(rig.scene);
   }
 
   public setVisible(visible: boolean): void {
@@ -221,6 +234,9 @@ export class RemoteFighterRig {
     this.group.rotation.y = this.current.yaw;
 
     this.cape.rotation.x = 0.22 + Math.sin(elapsed * 5.2) * 0.14;
+    if (this.glbFighter) {
+      this.glbFighter.update(dt);
+    }
     const sp = getSpellById(this.activeSpellId);
     this.auraMat.color.setHex(sp.accentHex);
     const orbScale = this.charging > 0.05 ? 0.8 + this.charging * 1.45 : 0.48 + Math.sin(elapsed * 4.5) * 0.08;

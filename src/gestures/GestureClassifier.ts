@@ -15,7 +15,7 @@ export const HAND_CONNECTIONS: ReadonlyArray<[number, number]> = [
   [5, 9], [9, 13], [13, 17],            // Palm arch
 ];
 
-export const GESTURE_STABILITY_MS = 180;
+export const GESTURE_STABILITY_MS = 85;
 export const GESTURE_CONFIDENCE_THRESHOLD = 0.85;
 
 const NO_GESTURE: GestureDetectionResult = {

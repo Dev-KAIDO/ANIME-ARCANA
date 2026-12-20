@@ -21,7 +21,7 @@ import {
   type ArcanaSettings,
   type HandCalibration,
 } from './utils/settings';
-import type { MultiplayerMode } from './network/multiplayerLogic';
+import { sanitizeRoomCode, type MultiplayerMode } from './network/multiplayerLogic';
 
 const INITIAL_HUD: HudSnapshot = {
   hp: 100,
@@ -32,6 +32,7 @@ const INITIAL_HUD: HudSnapshot = {
   comboRank: 'D',
   comboTimer: 0,
   fps: 60,
+  isSoftwareGl: false,
   cameraMode: 'first',
   quality: 'medium',
   worldId: 'meadow',
@@ -99,6 +100,8 @@ export default function App() {
   const [calibOpen, setCalibOpen] = useState(false);
   const [settings, setSettings] = useState<ArcanaSettings>(() => loadSettings());
   const [handCalib, setHandCalib] = useState<HandCalibration>(() => loadHandCalibration());
+  const [invitedRoomCode, setInvitedRoomCode] = useState('');
+  const [invitedMode, setInvitedMode] = useState<MultiplayerMode | undefined>(undefined);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -126,12 +129,13 @@ export default function App() {
     );
 
     const roomParam = params.get('room');
-    const mpParam: MultiplayerMode = params.get('mp') === 'coop' ? 'coop' : 'duel';
+    const mpParam: MultiplayerMode =
+      params.get('mp') === 'coop' || params.get('mode') === 'coop' ? 'coop' : 'duel';
     if (roomParam) {
-      const targetWorld: WorldId =
-        worldParam === 'shibuya' || worldParam === 'celestial' ? worldParam : 'meadow';
+      const cleanedCode = sanitizeRoomCode(roomParam);
+      setInvitedRoomCode(cleanedCode);
+      setInvitedMode(mpParam);
       engine.setGameState('playing');
-      engine.joinMultiplayerRoom(roomParam, mpParam, targetWorld);
       setLobbyOpen(true);
     } else if (params.get('lobby') === '1') {
       engine.setGameState('playing');
@@ -334,6 +338,8 @@ export default function App() {
         open={lobbyOpen}
         worldId={hud.worldId}
         mp={hud.mp}
+        initialJoinCode={invitedRoomCode}
+        initialMode={invitedMode}
         onClose={() => setLobbyOpen(false)}
         onCreateRoom={(mode, world) => engineRef.current?.createMultiplayerRoom(mode, world)}
         onJoinRoom={(code, mode, world) => engineRef.current?.joinMultiplayerRoom(code, mode, world)}

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { QualityLevel } from '../types/game';
+import type { PlatformCollider, QualityLevel } from '../types/game';
 import { WORLD_CONFIGS, type ArcanaWorld, type WorldEnvironmentConfig } from './types';
 
 function createSkyscraperTextures(
@@ -230,6 +230,7 @@ export class ShibuyaCityWorld implements ArcanaWorld {
   private readonly skyMat: THREE.ShaderMaterial;
   private readonly rainLines: THREE.LineSegments;
   private readonly rainBase: Float32Array;
+  private readonly platforms: PlatformCollider[] = [];
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
   constructor(maxAnisotropy: number, castShadow: boolean, quality: QualityLevel) {
@@ -314,17 +315,19 @@ export class ShibuyaCityWorld implements ArcanaWorld {
       map: asphalt.map,
       roughnessMap: asphalt.roughnessMap,
       bumpMap: asphalt.bumpMap,
-      bumpScale: 0.03,
-      roughness: 0.56,
-      metalness: 0.48,
+      bumpScale: 0.035,
+      roughness: 0.42,
+      metalness: 0.62,
+      envMapIntensity: 1.55,
     });
     const crossMat = new THREE.MeshStandardMaterial({
       map: crossAsphalt.map,
       roughnessMap: crossAsphalt.roughnessMap,
       bumpMap: crossAsphalt.bumpMap,
-      bumpScale: 0.03,
-      roughness: 0.48,
-      metalness: 0.52,
+      bumpScale: 0.035,
+      roughness: 0.38,
+      metalness: 0.66,
+      envMapIntensity: 1.6,
     });
     const roadGeo = new THREE.PlaneGeometry(34, 150);
     const road = new THREE.Mesh(roadGeo, roadMat);
@@ -509,21 +512,127 @@ export class ShibuyaCityWorld implements ArcanaWorld {
         this.root.add(ant);
       }
 
-      // Vertical glowing neon sign mounted prominently toward the avenue
+      // Wall-runnable facade collider for skyscrapers bordering the playable avenue
+      if (Math.abs(x) < 38 && Math.abs(z) < 55) {
+        this.platforms.push({
+          id: `tower_${idx}`,
+          minX: x - w * 0.5,
+          maxX: x + w * 0.5,
+          minZ: z - d * 0.5,
+          maxZ: z + d * 0.5,
+          topY: h,
+          bottomY: 0,
+          wallRunnable: true,
+        });
+      }
+
+      // Vertical glowing neon sign + layered awning, balcony ledges, fire escape rails
       if (Math.abs(x) < 40 && Math.abs(z) < 50) {
+        const faceSign = x < 0 ? 1 : -1;
+        const faceX = x + faceSign * (w * 0.5);
+
         const sign = new THREE.Mesh(signGeo, signMats[idx % signMats.length]);
-        sign.position.set(x + (x < 0 ? w * 0.5 + 0.55 : -w * 0.5 - 0.55), 11.5 + (idx % 3) * 5.2, z + 2);
+        sign.position.set(faceX + faceSign * 0.55, 11.5 + (idx % 3) * 5.2, z + 2);
         this.root.add(sign);
 
         // Glowing horizontal storefront ribbon billboard facing the street
-        const bandGeo = new THREE.BoxGeometry(0.22, 1.35, d * 0.62);
+        const bandGeo = new THREE.BoxGeometry(0.22, 1.35, d * 0.68);
         const bandMat = new THREE.MeshBasicMaterial({ color: billboardColors[idx % billboardColors.length] });
         const band = new THREE.Mesh(bandGeo, bandMat);
-        band.position.set(x + (x < 0 ? w * 0.5 + 0.14 : -w * 0.5 - 0.14), 5.8 + (idx % 2) * 1.4, z);
+        band.position.set(faceX + faceSign * 0.14, 5.2 + (idx % 2) * 1.1, z);
         this.root.add(band);
         this.disposables.push(bandGeo, bandMat);
+
+        // Ground-floor recessed storefront awning overhang (real architectural depth!)
+        const awningGeo = new THREE.BoxGeometry(2.6, 0.36, d * 0.88);
+        const awning = new THREE.Mesh(awningGeo, roofMat);
+        awning.position.set(faceX + faceSign * 1.25, 4.1, z);
+        this.root.add(awning);
+        this.disposables.push(awningGeo);
+
+        // Upper balcony cornice ledges breaking up flat box silhouette
+        for (const ly of [11, 20, 29]) {
+          if (ly < h - 4) {
+            const ledgeGeo = new THREE.BoxGeometry(0.85, 0.32, d * 0.92);
+            const ledge = new THREE.Mesh(ledgeGeo, roofMat);
+            ledge.position.set(faceX + faceSign * 0.42, ly, z);
+            this.root.add(ledge);
+            this.disposables.push(ledgeGeo);
+          }
+        }
       }
     });
+
+    // Climbable Mid-Level Parkour Podium Rooftops + Elevated Shibuya Pedestrian Overpass Deck
+    const deckMat = new THREE.MeshStandardMaterial({
+      color: 0x2a3044,
+      roughness: 0.68,
+      metalness: 0.35,
+    });
+    const railMat = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      roughness: 0.42,
+      metalness: 0.78,
+    });
+    const trimCyanMat = new THREE.MeshBasicMaterial({ color: 0x38e8ff });
+    this.disposables.push(deckMat, railMat, trimCyanMat);
+
+    // Elevated pedestrian sky-bridge spanning the avenue at z = -22, y = 5.4 (Double Jump / Dash up!)
+    const bridgeGeo = new THREE.BoxGeometry(42, 0.85, 5.2);
+    const bridge = new THREE.Mesh(bridgeGeo, deckMat);
+    bridge.position.set(0, 5.0, -22);
+    bridge.receiveShadow = true;
+    bridge.castShadow = castShadow;
+    this.root.add(bridge);
+    this.disposables.push(bridgeGeo);
+    this.platforms.push({
+      id: 'shibuya_overpass',
+      minX: -21,
+      maxX: 21,
+      minZ: -24.6,
+      maxZ: -19.4,
+      topY: 5.45,
+      bottomY: 4.55,
+      wallRunnable: false,
+    });
+
+    const railGeo = new THREE.BoxGeometry(42, 0.95, 0.18);
+    const stripGeo = new THREE.BoxGeometry(42, 0.16, 0.24);
+    for (const sz of [-2.5, 2.5]) {
+      const rail = new THREE.Mesh(railGeo, railMat);
+      rail.position.set(0, 5.88, -22 + sz);
+      const glow = new THREE.Mesh(stripGeo, trimCyanMat);
+      glow.position.set(0, 4.95, -22 + sz * 1.04);
+      this.root.add(rail, glow);
+    }
+    this.disposables.push(railGeo, stripGeo);
+
+    // Walkable stepped parkour rooftops flanking both sides of the intersection
+    const podiums: Array<[string, number, number, number, number, number]> = [
+      ['pod_w_low', -19.5, -6, 6.2, 3.2, 10],
+      ['pod_w_high', -20.5, -18, 6.5, 6.2, 10],
+      ['pod_e_low', 19.5, 6, 6.2, 3.2, 10],
+      ['pod_e_high', 20.5, -18, 6.5, 6.2, 10],
+    ];
+    for (const [id, px, pz, pw, ph, pd] of podiums) {
+      const g = new THREE.BoxGeometry(pw, ph, pd);
+      const m = new THREE.Mesh(g, deckMat);
+      m.position.set(px, ph * 0.5, pz);
+      m.receiveShadow = true;
+      m.castShadow = castShadow;
+      this.root.add(m);
+      this.disposables.push(g);
+      this.platforms.push({
+        id,
+        minX: px - pw * 0.5,
+        maxX: px + pw * 0.5,
+        minZ: pz - pd * 0.5,
+        maxZ: pz + pd * 0.5,
+        topY: ph,
+        bottomY: 0,
+        wallRunnable: true,
+      });
+    }
 
     // 4. Streetlamps & Overhead Utility Power Lines
     const poleMat = new THREE.MeshStandardMaterial({
@@ -607,6 +716,10 @@ export class ShibuyaCityWorld implements ArcanaWorld {
 
   public getGroundHeight(_x: number, _z: number): number {
     return 0;
+  }
+
+  public getPlatforms(): PlatformCollider[] {
+    return this.platforms;
   }
 
   public setQuality(quality: QualityLevel): void {

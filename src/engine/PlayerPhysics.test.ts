@@ -61,3 +61,38 @@ test('solid pillar collision prevents passing through intact pillar', () => {
   stepPlayerPhysics(state, emptyInput, [pillar], 0.016);
   assert.ok(Math.hypot(state.x - pillar.x, state.z - pillar.z) >= pillar.radius + 0.54);
 });
+
+test('rooftop platform collider catches descending player on topY', () => {
+  const state = createInitialPlayerState();
+  state.x = 0;
+  state.z = 0;
+  state.y = 5.2;
+  state.vy = -4;
+  state.grounded = false;
+  const platform = { id: 'roof', minX: -3, maxX: 3, minZ: -3, maxZ: 3, topY: 5.0 };
+  const ev = stepPlayerPhysics(state, emptyInput, [], 0.05, undefined, [platform], []);
+  assert.equal(ev.landed, true);
+  assert.equal(state.grounded, true);
+  assert.equal(state.y, 5.0);
+});
+
+test('updraft zone launches player upward and refreshes jumps', () => {
+  const state = createInitialPlayerState();
+  state.x = 0;
+  state.z = 0;
+  state.y = 1.0;
+  state.vy = -2;
+  state.grounded = false;
+  state.jumpsRemaining = 0;
+  const updraft = { id: 'u1', x: 0, z: 0, baseY: 0, radius: 4, height: 18, boostVy: 18 };
+  const ev = stepPlayerPhysics(state, emptyInput, [], 0.016, undefined, [], [updraft]);
+  assert.equal(ev.updrafted, true);
+  assert.ok(state.vy > 0);
+  assert.equal(state.jumpsRemaining, 2);
+
+  // Subsequent ticks reach strong updraft climb velocity smoothly
+  stepPlayerPhysics(state, emptyInput, [], 0.016, undefined, [], [updraft]);
+  stepPlayerPhysics(state, emptyInput, [], 0.016, undefined, [], [updraft]);
+  assert.ok(state.vy >= 14);
+});
+
