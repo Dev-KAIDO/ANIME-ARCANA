@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ARENA_RADIUS,
+  createInitialPlayerState,
+  stepPlayerPhysics,
+} from './PlayerPhysics';
+
+const emptyInput = {
+  forward: 0,
+  right: 0,
+  jumpJustPressed: false,
+  jumpHeld: false,
+  dashJustPressed: false,
+};
+
+test('jump and double jump work cleanly with gravity', () => {
+  const state = createInitialPlayerState();
+  const startY = state.y;
+
+  const ev1 = stepPlayerPhysics(state, { ...emptyInput, jumpJustPressed: true, jumpHeld: true }, [], 0.016);
+  assert.equal(ev1.jumped, true);
+  assert.ok(state.vy > 0);
+  assert.equal(state.grounded, false);
+
+  // Advance airborne briefly then double jump
+  stepPlayerPhysics(state, { ...emptyInput, jumpHeld: true }, [], 0.04);
+  const ev2 = stepPlayerPhysics(state, { ...emptyInput, jumpJustPressed: true, jumpHeld: true }, [], 0.016);
+  assert.equal(ev2.doubleJumped, true);
+  assert.ok(state.y > startY);
+
+  // Third jump rejected while airborne
+  const ev3 = stepPlayerPhysics(state, { ...emptyInput, jumpJustPressed: true, jumpHeld: true }, [], 0.016);
+  assert.equal(ev3.jumped, false);
+  assert.equal(ev3.doubleJumped, false);
+});
+
+test('dash applies high horizontal burst and respects cooldown', () => {
+  const state = createInitialPlayerState();
+  const ev1 = stepPlayerPhysics(state, { ...emptyInput, forward: 1, dashJustPressed: true }, [], 0.016);
+  assert.equal(ev1.dashed, true);
+  assert.ok(Math.hypot(state.vx, state.vz) > 20);
+
+  const ev2 = stepPlayerPhysics(state, { ...emptyInput, forward: 1, dashJustPressed: true }, [], 0.016);
+  assert.equal(ev2.dashed, false);
+});
+
+test('arena perimeter clamps player within ARENA_RADIUS', () => {
+  const state = createInitialPlayerState();
+  state.x = ARENA_RADIUS + 20;
+  state.z = 0;
+  stepPlayerPhysics(state, emptyInput, [], 0.016);
+  assert.ok(Math.hypot(state.x, state.z) <= ARENA_RADIUS + 0.001);
+});
+
+test('solid pillar collision prevents passing through intact pillar', () => {
+  const state = createInitialPlayerState();
+  state.x = 0;
+  state.z = 0;
+  const pillar = { id: 'p1', x: 0.4, z: 0, radius: 1.5, height: 10, intact: true };
+  stepPlayerPhysics(state, emptyInput, [pillar], 0.016);
+  assert.ok(Math.hypot(state.x - pillar.x, state.z - pillar.z) >= pillar.radius + 0.54);
+});

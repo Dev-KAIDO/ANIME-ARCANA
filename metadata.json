@@ -1,0 +1,6 @@
+{
+  "name": "ANIME ARCANA",
+  "description": "3D painterly anime spell-casting game prototype with local webcam hand tracking, destructible ruins, and stylized WebGL VFX.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
