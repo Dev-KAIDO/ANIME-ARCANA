@@ -14,6 +14,10 @@ import { LobbyMenu } from './ui/LobbyMenu';
 import { SettingsModal } from './ui/SettingsModal';
 import { CalibrationModal } from './ui/CalibrationModal';
 import {
+  AnimeImpactOverlay,
+  type CinemaOverlayEvent,
+} from './ui/AnimeImpactOverlay';
+import {
   loadHandCalibration,
   loadSettings,
   saveHandCalibration,
@@ -33,7 +37,7 @@ const INITIAL_HUD: HudSnapshot = {
   comboTimer: 0,
   fps: 60,
   isSoftwareGl: false,
-  cameraMode: 'first',
+  cameraMode: 'third',
   quality: 'medium',
   worldId: 'meadow',
   activeSpellId: 'kon_fox',
@@ -44,8 +48,11 @@ const INITIAL_HUD: HudSnapshot = {
   aegisRemaining: 0,
   clonesRemaining: 0,
   cooldowns: createInitialCooldowns(),
-  pillarsRemaining: 6,
-  totalPillars: 6,
+  pillarsRemaining: 14,
+  totalPillars: 14,
+  destructionPct: 0,
+  stormIntensity: 0,
+  annihilationProgress: 0,
   score: 0,
   isMuted: false,
   isPointerLocked: false,
@@ -53,10 +60,10 @@ const INITIAL_HUD: HudSnapshot = {
   webcamStatus: 'off',
   webcamError: null,
   detectedGesture: {
-    gesture: 'fox_sign',
-    spellId: 'kon_fox',
-    confidence: 1,
-    label: 'Fox Sign',
+    gesture: 'none',
+    spellId: null,
+    confidence: 0,
+    label: 'Relaxed Hand',
     handCount: 1,
   },
   stabilityProgress: 0,
@@ -102,6 +109,8 @@ export default function App() {
   const [handCalib, setHandCalib] = useState<HandCalibration>(() => loadHandCalibration());
   const [invitedRoomCode, setInvitedRoomCode] = useState('');
   const [invitedMode, setInvitedMode] = useState<MultiplayerMode | undefined>(undefined);
+  const [cinemaOverlay, setCinemaOverlay] = useState<CinemaOverlayEvent | null>(null);
+  const overlaySeqRef = useRef(1);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -110,6 +119,14 @@ export default function App() {
     const engine = new GameEngine(container, {
       onHudUpdate: (snapshot) => setHud(snapshot),
       onGameStateChange: (state) => setGameState(state),
+      onCinemaOverlay: (mode, durationMs, angleDeg) => {
+        setCinemaOverlay({
+          id: overlaySeqRef.current++,
+          mode,
+          durationMs,
+          angleDeg,
+        });
+      },
     });
     engineRef.current = engine;
 
@@ -126,6 +143,7 @@ export default function App() {
       loadedSettings.sfxVolume,
       loadedSettings.musicVolume,
       loadedSettings.musicEnabled,
+      loadedSettings.voiceCallouts,
     );
 
     const roomParam = params.get('room');
@@ -276,9 +294,15 @@ export default function App() {
             <h2 className="font-display text-2xl font-bold tracking-wider text-white">
               Paused
             </h2>
-            <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
+            <div className="mt-4 grid grid-cols-3 gap-2.5 text-xs">
               <div className="rounded-xl border border-white/10 bg-slate-950/55 p-3">
-                <div className="text-slate-400">Pillars Intact</div>
+                <div className="text-slate-400">Destroyed</div>
+                <div className="font-mono-hud mt-1 text-lg font-bold text-rose-300">
+                  {hud.destructionPct}%
+                </div>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-slate-950/55 p-3">
+                <div className="text-slate-400">Intact</div>
                 <div className="font-mono-hud mt-1 text-lg font-bold text-sky-300">
                   {hud.pillarsRemaining}/{hud.totalPillars}
                 </div>
@@ -361,7 +385,12 @@ export default function App() {
         onChangeSettings={(next) => {
           setSettings(next);
           saveSettings(next);
-          engineRef.current?.setAudioMix(next.sfxVolume, next.musicVolume, next.musicEnabled);
+          engineRef.current?.setAudioMix(
+            next.sfxVolume,
+            next.musicVolume,
+            next.musicEnabled,
+            next.voiceCallouts,
+          );
         }}
         onSetQuality={(q) => engineRef.current?.setQuality(q)}
         onToggleCameraMode={() => engineRef.current?.toggleCameraMode()}
@@ -387,6 +416,8 @@ export default function App() {
       />
 
       <GestureGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+
+      <AnimeImpactOverlay event={cinemaOverlay} />
     </div>
   );
 }

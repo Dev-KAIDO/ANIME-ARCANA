@@ -3,10 +3,17 @@ import type { SpellId } from '../../types/game';
 import type { DestructionSystem } from '../../engine/DestructionSystem';
 import type { AudioSynth } from '../AudioSynth';
 import { applyAnimeRimGlow, type LoadedModelRig } from '../../engine/AssetLoader';
+import {
+  createMagicRuneCircleTexture,
+  createPaintedKonFoxTexture,
+} from './animeTextures';
+import type { CinemaOverlayMode } from '../../ui/AnimeImpactOverlay';
 
 export interface VfxImpactCallback {
   onHit: (shatteredCount: number, hitCount: number, shake: number, hitstop: number) => void;
   onImpactFlash?: (hexColor: string, durationMs: number, fovKick: number) => void;
+  onCinemaOverlay?: (mode: CinemaOverlayMode, durationMs: number, angleDeg?: number) => void;
+  onLevitate?: (vy: number) => void;
   onCombatDamage?: (pos: THREE.Vector3, radius: number, damage: number, colorHex: number) => void;
 }
 
@@ -59,11 +66,52 @@ interface ShockwaveRing {
   endScale: number;
 }
 
+interface ShockwaveDome {
+  mesh: THREE.Mesh;
+  material: THREE.ShaderMaterial;
+  age: number;
+  maxAge: number;
+  startScale: number;
+  endScale: number;
+}
+
+interface RuneCircleVfx {
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+  age: number;
+  maxAge: number;
+  startScale: number;
+  endScale: number;
+  riseSpeed: number;
+  rotSpeed: number;
+}
+
 interface LightningBolt {
   line: THREE.Line;
   material: THREE.LineBasicMaterial;
   age: number;
   maxAge: number;
+}
+
+interface EnergyPillarVfx {
+  mesh: THREE.Mesh;
+  material: THREE.ShaderMaterial;
+  age: number;
+  maxAge: number;
+  baseRadius: number;
+}
+
+interface ConvergingPairVfx {
+  group: THREE.Group;
+  orbA: THREE.Mesh;
+  orbB: THREE.Mesh;
+  mats: THREE.ShaderMaterial[];
+  center: THREE.Vector3;
+  axisRight: THREE.Vector3;
+  axisUp: THREE.Vector3;
+  age: number;
+  maxAge: number;
+  burstColor: number;
 }
 
 interface KonFoxSummon {
@@ -77,6 +125,8 @@ interface KonFoxSummon {
   crackRings: THREE.Mesh[];
   eyeTrails: THREE.Mesh[];
   bodyMats: THREE.ShaderMaterial[];
+  spriteMat: THREE.MeshBasicMaterial | null;
+  echoMat: THREE.MeshBasicMaterial | null;
   disposeGeos: THREE.BufferGeometry[];
   glbRig: LoadedModelRig | null;
   age: number;
@@ -379,12 +429,13 @@ function createPortalShaderMaterial(
         float n1 = fbm(vec3(cos(swirl) * 2.1, sin(swirl) * 2.1, r * 3.2 - uTime * 1.4));
         float n2 = fbm(vec3(p * 3.8, uTime * 1.1));
         float jagged = r + (n1 - 0.5) * 0.18 + (n2 - 0.5) * 0.08;
-        float core = smoothstep(0.55, 0.05, jagged);
-        float ring = smoothstep(0.42, 0.72, jagged) * smoothstep(0.98, 0.72, jagged);
-        float outerFade = smoothstep(1.0, 0.58, jagged);
-        vec3 col = mix(uSwirl, uInner, core);
-        col += uRim * ring * (0.95 + n2 * 0.9);
-        float alpha = outerFade * uOpacity * clamp(0.85 * core + 0.92 * ring + 0.25 * n1, 0.0, 1.0);
+        float core = smoothstep(0.46, 0.04, jagged);
+        float arm = pow(max(0.0, sin(swirl * 3.0 + n1 * 2.2)), 4.0);
+        float ring = smoothstep(0.56, 0.72, jagged) * smoothstep(0.88, 0.72, jagged);
+        float outerFade = smoothstep(0.92, 0.44, jagged);
+        vec3 col = mix(uInner, uSwirl, arm * 0.85 * outerFade);
+        col += uRim * ring * (0.85 + n2 * 0.6);
+        float alpha = outerFade * uOpacity * clamp(0.76 * core + 0.68 * arm * (1.0 - r * 0.6) + 0.78 * ring, 0.0, 0.92);
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -609,6 +660,51 @@ function createScorchRingMaterial(colorHex: number): THREE.ShaderMaterial {
   });
 }
 
+function createEnergyPillarMaterial(colorHex: number, edgeHex: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(colorHex) },
+      uEdge: { value: new THREE.Color(edgeHex) },
+      uOpacity: { value: 0.9 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - wp.xyz);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uEdge;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      ${GLSL_NOISE}
+      void main() {
+        float edgeFade = pow(abs(dot(normalize(vNormalW), normalize(vViewDir))), 2.95);
+        float vFade = smoothstep(0.0, 0.09, vUv.y) * smoothstep(1.0, 0.18, vUv.y);
+        float streaks = fbm(vec3(vUv.x * 10.0, vUv.y * 4.5 - uTime * 5.2, uTime * 1.2));
+        float band = smoothstep(0.32, 0.92, streaks);
+        vec3 col = mix(uEdge, uColor, clamp(edgeFade * 0.8 + band * 0.5, 0.0, 1.0));
+        gl_FragColor = vec4(col * 1.2, edgeFade * vFade * (0.45 + band * 0.55) * uOpacity);
+      }
+    `,
+  });
+}
+
 // ---------------------------------------------------------------------------
 // SpellVFXManager
 // ---------------------------------------------------------------------------
@@ -620,7 +716,7 @@ export class SpellVFXManager {
   private readonly sharedRingGeo = new THREE.TorusGeometry(1, 0.045, 10, 44);
   private readonly sharedDiscGeo = new THREE.PlaneGeometry(2, 2);
   private readonly sharedSlashGeo: THREE.BufferGeometry;
-  private readonly sharedParticleGeo = new THREE.OctahedronGeometry(0.14, 0);
+  private readonly sharedParticleGeo = new THREE.OctahedronGeometry(0.048, 0);
   private readonly sharedParticleMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
@@ -663,9 +759,17 @@ export class SpellVFXManager {
   private readonly projectiles: ProjectileVfx[] = [];
   private readonly slashes: SlashArc[] = [];
   private readonly shockwaves: ShockwaveRing[] = [];
+  private readonly shockDomes: ShockwaveDome[] = [];
+  private readonly runeCircles: RuneCircleVfx[] = [];
   private readonly bolts: LightningBolt[] = [];
+  private readonly pillars: EnergyPillarVfx[] = [];
+  private readonly convergingPairs: ConvergingPairVfx[] = [];
+  private readonly sharedPillarGeo = new THREE.CylinderGeometry(0.65, 1.0, 1, 20, 1, true);
   private readonly spiritTargets: SpiritTargetOrb[] = [];
   private readonly spiritOrbMats: THREE.ShaderMaterial[] = [];
+  private readonly konSpriteTex: THREE.CanvasTexture;
+  private readonly runeCircleTex: THREE.CanvasTexture;
+  private readonly sharedRunePlaneGeo: THREE.PlaneGeometry;
 
   // Instanced particle pool (1 draw call!)
   private readonly MAX_PARTICLES = 320;
@@ -680,6 +784,9 @@ export class SpellVFXManager {
 
   constructor() {
     this.sharedSlashGeo = this.buildCrescentSlashGeometry();
+    this.konSpriteTex = createPaintedKonFoxTexture();
+    this.runeCircleTex = createMagicRuneCircleTexture();
+    this.sharedRunePlaneGeo = new THREE.PlaneGeometry(1, 1);
 
     // 1. Strict 3-PointLight pool
     for (let i = 0; i < 3; i++) {
@@ -867,296 +974,79 @@ export class SpellVFXManager {
       return g;
     };
 
-    // Solid opaque FrontSide spectral materials prevent messy internal z-fighting on the fox muzzle
-    const obsidianMat = createSpectralBodyMaterial(0x09040e, 0x1d0618, 0xe11d48, 1.0);
-    obsidianMat.transparent = false;
-    obsidianMat.side = THREE.FrontSide;
-    obsidianMat.depthWrite = true;
-
-    const maskMat = createSpectralBodyMaterial(0xf8f3f6, 0xe0cedc, 0xff2a55, 1.0);
-    maskMat.transparent = false;
-    maskMat.side = THREE.FrontSide;
-    maskMat.depthWrite = true;
-
-    const crestMat = createSpectralBodyMaterial(0x160518, 0x450924, 0xff1e4d, 1.0);
-    crestMat.transparent = false;
-    crestMat.side = THREE.FrontSide;
-    crestMat.depthWrite = true;
-
-    const eyeGlowMat = createCoronaMaterial(0xff1448, 0.9, 2.5, 10.0);
-    const warpaintMat = createCoronaMaterial(0xd90429, 0.85, 1.35, 4.0);
-    const fangMat = createSpectralBodyMaterial(0xffffff, 0xfecdd3, 0xffffff, 1.0);
-    fangMat.transparent = false;
-    fangMat.side = THREE.FrontSide;
-    fangMat.depthWrite = true;
-
-    const riftRingMat = createCoronaMaterial(0x38e8ff, 1.25, 1.45, 7.0);
-    const crimsonRiftMat = createCoronaMaterial(0xff1e4d, 1.15, 1.5, 8.5);
-    bodyMats.push(
-      obsidianMat,
-      maskMat,
-      crestMat,
-      eyeGlowMat,
-      warpaintMat,
-      fangMat,
-      riftRingMat,
-      crimsonRiftMat,
-    );
-
-    // Swirling Dark Void Rift Portal behind the Kitsune
-    const portalMat = createPortalShaderMaterial(0x050108, 0x420520, 0xff2a55);
-    const portalGeo = trackGeo(new THREE.PlaneGeometry(20, 20));
+    // Swirling obsidian-crimson-orange void spiral vortex portal behind the 2.5D Kitsune
+    const portalMat = createPortalShaderMaterial(0x040106, 0xd9480f, 0xff2a55);
+    const portalGeo = trackGeo(new THREE.PlaneGeometry(18.5, 18.5));
     const portalMesh = new THREE.Mesh(portalGeo, portalMat);
-    portalMesh.position.set(0, 0.4, -4.8);
+    portalMesh.position.set(0, 0.45, -3.2);
     group.add(portalMesh);
 
-    // Jagged rotating void-rift crack rings framing the portal
+    // Rotating calligraphic neon rune & crack rings framing the portal
+    const crimsonRiftMat = createCoronaMaterial(0xff1e4d, 1.15, 1.65, 8.5);
+    const orangeRiftMat = createCoronaMaterial(0xfb923c, 1.1, 1.55, 7.0);
+    bodyMats.push(crimsonRiftMat, orangeRiftMat);
+
     const crackRings: THREE.Mesh[] = [];
-    const outerCrackShape = trackGeo(new THREE.RingGeometry(4.4, 4.92, 6));
-    const crackRingA = new THREE.Mesh(outerCrackShape, crimsonRiftMat);
-    crackRingA.position.set(0, 0.35, -3.5);
-    crackRingA.scale.set(1.12, 1.0, 1.0);
+    const outerCrackGeo = trackGeo(new THREE.RingGeometry(4.8, 5.38, 6));
+    const crackRingA = new THREE.Mesh(outerCrackGeo, crimsonRiftMat);
+    crackRingA.position.set(0, 0.25, -2.5);
     group.add(crackRingA);
     crackRings.push(crackRingA);
 
-    const innerCrackShape = trackGeo(new THREE.RingGeometry(3.2, 3.55, 8));
-    const crackRingB = new THREE.Mesh(innerCrackShape, riftRingMat);
-    crackRingB.position.set(0, 0.35, -2.9);
+    const innerCrackGeo = trackGeo(new THREE.RingGeometry(3.45, 3.88, 8));
+    const crackRingB = new THREE.Mesh(innerCrackGeo, orangeRiftMat);
+    crackRingB.position.set(0, 0.25, -2.1);
     group.add(crackRingB);
     crackRings.push(crackRingB);
 
+    // 2.5D Layered Painted Anime Kitsune Spirit Fox (NO spheres/boxes/cones!)
     const headRoot = new THREE.Group();
     group.add(headRoot);
 
-    // Razor-sharp swept Kitsune ear blades
-    const makeEarBladeGeo = (width: number, height: number, depth: number) => {
-      const s = new THREE.Shape();
-      s.moveTo(-width * 0.55, 0);
-      s.quadraticCurveTo(-width * 0.72, height * 0.46, -width * 0.08, height);
-      s.quadraticCurveTo(width * 0.46, height * 0.56, width * 0.5, 0);
-      s.closePath();
-      const g = new THREE.ExtrudeGeometry(s, {
-        depth,
-        bevelEnabled: true,
-        bevelThickness: depth * 0.25,
-        bevelSize: width * 0.08,
-        bevelSegments: 2,
-        curveSegments: 10,
-      });
-      g.translate(0, 0, -depth * 0.5);
-      return trackGeo(g);
-    };
-
-    // Thick, bold curved predator fangs
-    const makeFangGeo = (baseW: number, len: number, curve: number) => {
-      const s = new THREE.Shape();
-      s.moveTo(-baseW * 0.5, 0);
-      s.quadraticCurveTo(-baseW * 0.3, -len * 0.55, curve, -len);
-      s.quadraticCurveTo(baseW * 0.45, -len * 0.45, baseW * 0.5, 0);
-      s.closePath();
-      const g = new THREE.ExtrudeGeometry(s, {
-        depth: baseW * 0.75,
-        bevelEnabled: true,
-        bevelThickness: baseW * 0.2,
-        bevelSize: baseW * 0.08,
-        bevelSegments: 1,
-      });
-      g.translate(0, 0, -baseW * 0.375);
-      return trackGeo(g);
-    };
-
-    // Upper Jaw / Sculpted Porcelain Kitsune Mask
     const upperJaw = new THREE.Group();
-    headRoot.add(upperJaw);
-
-    // Solid sculpted dark-obsidian cranium backing (frames deep-set glowing eyes)
-    const skullCoreGeo = trackGeo(new THREE.SphereGeometry(2.15, 22, 16));
-    const skullCore = new THREE.Mesh(skullCoreGeo, obsidianMat);
-    skullCore.scale.set(1.14, 0.86, 1.18);
-    skullCore.position.set(0, 0.55, -0.55);
-    upperJaw.add(skullCore);
-
-    // Sleek sculpted white porcelain mask crown / forehead dome curving cleanly into the brow
-    const crownPlateGeo = trackGeo(new THREE.SphereGeometry(2.08, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.58));
-    const crownPlate = new THREE.Mesh(crownPlateGeo, maskMat);
-    crownPlate.scale.set(1.12, 0.82, 1.24);
-    crownPlate.position.set(0, 0.86, -0.25);
-    crownPlate.rotation.x = 0.22;
-    upperJaw.add(crownPlate);
-
-    // Crimson forehead Kitsune diamond seal
-    const sigilGeo = trackGeo(new THREE.OctahedronGeometry(0.42, 0));
-    const sigil = new THREE.Mesh(sigilGeo, eyeGlowMat);
-    sigil.scale.set(0.68, 1.65, 0.25);
-    sigil.position.set(0, 1.72, 1.62);
-    sigil.rotation.x = -0.35;
-    upperJaw.add(sigil);
-
-    // Tall predator Kitsune ears (already crisp & iconic!) + sleek swept-back cheek blades
-    const earOuterGeo = makeEarBladeGeo(1.72, 4.45, 0.28);
-    const earInnerGeo = makeEarBladeGeo(0.92, 3.25, 0.14);
-    const cheekArmorGeo = makeEarBladeGeo(1.38, 2.85, 0.26);
-    const stripeGeo = trackGeo(new THREE.BoxGeometry(0.24, 1.05, 0.24));
-
-    for (const side of [-1, 1]) {
-      const ear = new THREE.Mesh(earOuterGeo, maskMat);
-      ear.position.set(side * 1.56, 1.55, -0.45);
-      ear.rotation.z = side * -0.36;
-      ear.rotation.y = side * 0.24;
-      ear.rotation.x = -0.18;
-      upperJaw.add(ear);
-
-      const earInner = new THREE.Mesh(earInnerGeo, eyeGlowMat);
-      earInner.position.set(side * 1.52, 1.75, -0.18);
-      earInner.rotation.z = side * -0.36;
-      earInner.rotation.y = side * 0.24;
-      earInner.rotation.x = -0.18;
-      upperJaw.add(earInner);
-
-      // Swept-back angular cheek plates hugging the jawline (NOT flat sideways airplane wings!)
-      const cheek = new THREE.Mesh(cheekArmorGeo, maskMat);
-      cheek.position.set(side * 1.72, 0.22, 0.85);
-      cheek.rotation.order = 'YXZ';
-      cheek.rotation.y = side * -0.92;
-      cheek.rotation.x = -1.25;
-      cheek.rotation.z = side * 0.18;
-      upperJaw.add(cheek);
-
-      // Crimson Kitsune cheek warpaint mark angled boldly down under each eye
-      const stripe = new THREE.Mesh(stripeGeo, warpaintMat);
-      stripe.position.set(side * 1.38, 0.14, 1.88);
-      stripe.rotation.z = side * 0.56;
-      stripe.rotation.x = 0.25;
-      upperJaw.add(stripe);
-    }
-
-    // Solid sculpted tapered porcelain fox snout bridge extending cleanly forward
-    const snoutGeo = trackGeo(new THREE.CylinderGeometry(0.58, 1.35, 3.3, 6));
-    snoutGeo.rotateX(Math.PI / 2);
-    snoutGeo.scale(1.16, 0.64, 1.0);
-    const upperMuzzle = new THREE.Mesh(snoutGeo, maskMat);
-    upperMuzzle.position.set(0, 0.14, 2.02);
-    upperMuzzle.rotation.x = 0.08;
-    upperJaw.add(upperMuzzle);
-
-    // Dark obsidian dorsal nose ridge + fierce tip
-    const ridgeGeo = trackGeo(new THREE.BoxGeometry(0.46, 0.24, 2.6));
-    const ridge = new THREE.Mesh(ridgeGeo, obsidianMat);
-    ridge.position.set(0, 0.56, 2.1);
-    ridge.rotation.x = 0.14;
-    upperJaw.add(ridge);
-
-    const noseGeo = trackGeo(new THREE.OctahedronGeometry(0.44, 1));
-    const noseTip = new THREE.Mesh(noseGeo, obsidianMat);
-    noseTip.scale.set(1.25, 0.72, 0.92);
-    noseTip.position.set(0, 0.08, 3.68);
-    upperJaw.add(noseTip);
-
-    // Fierce, unmistakable slanted glowing crimson Kitsune eyes angled DOWN toward the nose bridge!
-    const eyeOuterGeo = trackGeo(new THREE.SphereGeometry(0.42, 12, 10));
-    const browGeo = trackGeo(new THREE.BoxGeometry(1.55, 0.24, 0.55));
-    const eyeTrails: THREE.Mesh[] = [];
-    for (const side of [-1, 1]) {
-      // Dark eye socket backdrop for razor contrast
-      const socket = new THREE.Mesh(eyeOuterGeo, obsidianMat);
-      socket.scale.set(1.78, 0.72, 0.42);
-      socket.position.set(side * 1.15, 0.86, 1.72);
-      socket.rotation.z = side * 0.32;
-      socket.rotation.y = side * 0.42;
-      upperJaw.add(socket);
-
-      // Blazing crimson eye slit slanted inward-down aggressively (V-glare!)
-      const eye = new THREE.Mesh(eyeOuterGeo, eyeGlowMat);
-      eye.scale.set(1.56, 0.42, 0.36);
-      eye.position.set(side * 1.18, 0.88, 1.88);
-      eye.rotation.z = side * 0.38;
-      eye.rotation.y = side * 0.42;
-      upperJaw.add(eye);
-
-      // Heavy obsidian angry brow plate crushing down over the inner eye corner
-      const brow = new THREE.Mesh(browGeo, obsidianMat);
-      brow.position.set(side * 1.06, 1.14, 1.88);
-      brow.rotation.z = side * 0.46;
-      brow.rotation.y = side * 0.36;
-      brow.rotation.x = 0.18;
-      upperJaw.add(brow);
-
-      // Fiery spectral eye trail sweeping up & back from the outer eye corner
-      const trailCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 1.62, 1.12, 1.72),
-        new THREE.Vector3(side * 2.55, 1.62, 0.35),
-        new THREE.Vector3(side * 3.35, 2.28, -1.65),
-        new THREE.Vector3(side * 3.9, 2.88, -3.55),
-      ]);
-      const trailGeo = trackGeo(new THREE.TubeGeometry(trailCurve, 18, 0.14, 6, false));
-      const trail = new THREE.Mesh(trailGeo, eyeGlowMat);
-      eyeTrails.push(trail);
-      upperJaw.add(trail);
-    }
-
-    // Thick menacing curved ivory upper predator fangs
-    const mainFangGeo = makeFangGeo(0.46, 1.28, -0.14);
-    const sideFangGeo = makeFangGeo(0.32, 0.84, -0.08);
-    for (const side of [-1, 1]) {
-      const fMain = new THREE.Mesh(mainFangGeo, fangMat);
-      fMain.position.set(side * 0.64, -0.14, 3.05);
-      fMain.rotation.x = 0.14;
-      fMain.rotation.z = side * -0.1;
-      upperJaw.add(fMain);
-
-      const fMid = new THREE.Mesh(sideFangGeo, fangMat);
-      fMid.position.set(side * 0.94, -0.12, 2.18);
-      fMid.rotation.x = 0.1;
-      upperJaw.add(fMid);
-    }
-
-    // Articulated Void-Obsidian Lower Jaw lined with glowing crimson maw interior
     const lowerJaw = new THREE.Group();
-    lowerJaw.position.set(0, -0.42, 0.45);
-    headRoot.add(lowerJaw);
+    headRoot.add(upperJaw, lowerJaw);
 
-    const mandibleGeo = trackGeo(new THREE.CylinderGeometry(0.48, 1.12, 3.0, 6));
-    mandibleGeo.rotateX(Math.PI / 2);
-    mandibleGeo.scale(1.06, 0.5, 1.0);
-    const mandible = new THREE.Mesh(mandibleGeo, obsidianMat);
-    mandible.position.set(0, -0.22, 1.72);
-    mandible.rotation.x = -0.08;
-    lowerJaw.add(mandible);
+    const spriteMat = new THREE.MeshBasicMaterial({
+      map: this.konSpriteTex,
+      transparent: true,
+      alphaTest: 0.04,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const foxPlaneGeo = trackGeo(new THREE.PlaneGeometry(11.4, 11.4));
+    const foxMain = new THREE.Mesh(foxPlaneGeo, spriteMat);
+    foxMain.position.set(0, 0.3, 0.15);
+    upperJaw.add(foxMain);
 
-    const mawGlowGeo = trackGeo(new THREE.PlaneGeometry(1.5, 2.3));
-    mawGlowGeo.rotateX(-Math.PI / 2);
-    const mawGlow = new THREE.Mesh(mawGlowGeo, eyeGlowMat);
-    mawGlow.position.set(0, 0.08, 1.65);
-    lowerJaw.add(mawGlow);
+    // Subtle parallax crimson energy afterimage behind the painted Kitsune
+    const afterImageMat = new THREE.MeshBasicMaterial({
+      map: this.konSpriteTex,
+      color: 0xff1e4d,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const foxEcho = new THREE.Mesh(foxPlaneGeo, afterImageMat);
+    foxEcho.position.set(0, 0.3, -0.85);
+    foxEcho.scale.setScalar(1.09);
+    lowerJaw.add(foxEcho);
 
-    const lowerFangGeo = makeFangGeo(0.36, 0.95, 0.1);
-    for (const side of [-1, 1]) {
-      const lFang = new THREE.Mesh(lowerFangGeo, fangMat);
-      lFang.position.set(side * 0.54, 0.06, 2.68);
-      lFang.rotation.z = Math.PI;
-      lFang.rotation.x = -0.16;
-      lowerJaw.add(lFang);
-
-      const lSide = new THREE.Mesh(sideFangGeo, fangMat);
-      lSide.position.set(side * 0.78, 0.04, 1.9);
-      lSide.rotation.z = Math.PI;
-      lSide.rotation.x = -0.12;
-      lowerJaw.add(lSide);
-    }
-
-    // Swirling Spectral Void-Flame Ribbons spiraling behind the Kitsune
+    // Sweeping dark-crimson & orange energy ribbons erupting from the rift vortex
     const auraRibbons: THREE.Mesh[] = [];
     for (let i = 0; i < 6; i++) {
       const ang = (i / 6) * Math.PI * 2;
       const pts: THREE.Vector3[] = [];
       for (let s = 0; s < 5; s++) {
-        const rad = 2.55 + s * 0.72;
-        const twist = ang + s * 0.44;
-        pts.push(new THREE.Vector3(Math.cos(twist) * rad, Math.sin(twist) * rad, -0.8 - s * 1.15));
+        const rad = 2.8 + s * 0.85;
+        const twist = ang + s * 0.46;
+        pts.push(new THREE.Vector3(Math.cos(twist) * rad, Math.sin(twist) * rad, -0.5 - s * 1.1));
       }
       const curve = new THREE.CatmullRomCurve3(pts);
-      const ribbonGeo = trackGeo(new THREE.TubeGeometry(curve, 18, 0.16 - (i % 2) * 0.05, 6, false));
-      const ribbon = new THREE.Mesh(ribbonGeo, i % 2 === 0 ? crimsonRiftMat : riftRingMat);
+      const ribbonGeo = trackGeo(new THREE.TubeGeometry(curve, 18, 0.18 - (i % 2) * 0.05, 6, false));
+      const ribbon = new THREE.Mesh(ribbonGeo, i % 2 === 0 ? crimsonRiftMat : orangeRiftMat);
       auraRibbons.push(ribbon);
       headRoot.add(ribbon);
     }
@@ -1170,12 +1060,14 @@ export class SpellVFXManager {
       lowerJaw,
       auraRibbons,
       crackRings,
-      eyeTrails,
+      eyeTrails: [],
       bodyMats,
+      spriteMat,
+      echoMat: afterImageMat,
       disposeGeos,
       glbRig: null,
       age: 0,
-      maxAge: 0.95,
+      maxAge: 0.98,
       active: false,
       snapped: false,
       originPos: new THREE.Vector3(),
@@ -1406,12 +1298,36 @@ export class SpellVFXManager {
     }
     this.shockwaves.length = 0;
 
+    for (const d of this.shockDomes) {
+      this.root.remove(d.mesh);
+      d.material.dispose();
+    }
+    this.shockDomes.length = 0;
+
+    for (const c of this.runeCircles) {
+      this.root.remove(c.mesh);
+      c.material.dispose();
+    }
+    this.runeCircles.length = 0;
+
     for (const b of this.bolts) {
       this.root.remove(b.line);
       b.line.geometry.dispose();
       b.material.dispose();
     }
     this.bolts.length = 0;
+
+    for (const pl of this.pillars) {
+      this.root.remove(pl.mesh);
+      pl.material.dispose();
+    }
+    this.pillars.length = 0;
+
+    for (const cp of this.convergingPairs) {
+      this.root.remove(cp.group);
+      for (const m of cp.mats) m.dispose();
+    }
+    this.convergingPairs.length = 0;
 
     for (const slot of this.lightPool) {
       slot.light.visible = false;
@@ -1481,12 +1397,11 @@ export class SpellVFXManager {
     switch (spellId) {
       case 'kon_fox': {
         const target = this.findNearestTarget(origin, dir, destruction, 14);
-        // Frame the visual Kitsune summon right across the player's forward sightline so it is 100% visible!
         const visualAnchor = origin.clone().addScaledVector(dir, 14.5);
         visualAnchor.y = Math.max(4.4, origin.y + 1.9);
         this.kon.active = true;
         this.kon.age = 0;
-        this.kon.maxAge = 0.95;
+        this.kon.maxAge = 0.98;
         this.kon.snapped = false;
         this.kon.originPos.copy(visualAnchor);
         this.kon.forwardDir.copy(dir);
@@ -1495,27 +1410,34 @@ export class SpellVFXManager {
         this.kon.group.visible = true;
         this.kon.portalMat.uniforms.uOpacity.value = 1;
         this.kon.glbRig?.playAnimation(['roar', 'bite', 'attack'], false, 0.06);
-        this.spawnShockwave(visualAnchor, 0x38e8ff, 1.4, 9.8, 0.55);
-        this.spawnBurst(visualAnchor, 0xfb7185, 28, 13);
-        callbacks.onImpactFlash?.('#ff2a55', 36, 8.5);
+        this.spawnShockwave(visualAnchor, 0xff2a55, 1.4, 10.5, 0.58);
+        this.spawnShockwaveDome(visualAnchor, 0xff2a55, 1.0, 9.2, 0.52);
+        this.spawnRuneCircle(visualAnchor.clone().addScaledVector(dir, 1.8), dir, 0xff2a55, 2.2, 11.2, 0.72, 0, 2.8);
+        this.spawnEnergyPillar(target.pos, 0xff2a55, 0x0b020a, 2.2, 26, 0.56);
+        this.spawnBurst(visualAnchor, 0x0b020a, 24, 10);
+        this.spawnBurst(visualAnchor, 0xfb7185, 24, 13);
+        callbacks.onCinemaOverlay?.('kon', 640);
+        callbacks.onImpactFlash?.('#ff2a55', 52, 9.5);
         break;
       }
 
       case 'great_fireball': {
+        const fbLaunchDir = dir.clone().normalize();
+        const fbStart = origin.clone().addScaledVector(fbLaunchDir, 2.2);
         const group = new THREE.Group();
-        const coreMat = createPlasmaOrbMaterial(0xfff3b0, 0xf97316, 0xef4444, 3.6, 2.8, 0.96, false);
-        const coronaMat = createCoronaMaterial(0xff6b00, 2.1, 1.35, 9.0);
+        const coreMat = createPlasmaOrbMaterial(0xfff3b0, 0xf97316, 0xef4444, 3.6, 2.8, 0.84, false);
+        const coronaMat = createCoronaMaterial(0xff6b00, 2.3, 1.1, 9.0);
         const core = new THREE.Mesh(this.sharedUnitSphere, coreMat);
-        core.scale.setScalar(1.18);
+        core.scale.setScalar(0.84);
         const corona = new THREE.Mesh(this.sharedUnitSphere, coronaMat);
-        corona.scale.setScalar(1.62);
+        corona.scale.setScalar(1.22);
         group.add(core, corona);
-        group.position.copy(origin);
+        group.position.copy(fbStart);
         this.root.add(group);
         this.projectiles.push({
           mesh: group,
           spellId,
-          pos: origin.clone(),
+          pos: fbStart,
           vel: dir.multiplyScalar(47),
           radius: 1.35,
           damage: 64,
@@ -1532,19 +1454,45 @@ export class SpellVFXManager {
           lightDistance: 16,
           lightPriority: 7,
         });
-        callbacks.onImpactFlash?.('#f97316', 36, 4.0);
+        // 3 stacked horizontal rising golden-orange ritual circles above the blast corridor (Small Magic style!)
+        const fbDir = dir.clone().normalize();
+        const targetFloor = origin.clone().addScaledVector(fbDir, 13.5);
+        for (let k = 0; k < 3; k++) {
+          this.spawnRuneCircle(
+            new THREE.Vector3(targetFloor.x, Math.max(0.6, targetFloor.y - 1.2 + k * 2.6), targetFloor.z),
+            this._up,
+            k === 1 ? 0xfde047 : 0xf97316,
+            2.6 + k * 1.1,
+            8.2 + k * 2.2,
+            0.96,
+            2.2,
+            (k % 2 === 0 ? 1 : -1) * 3.8,
+          );
+        }
+        // Plus forward blast rings launching with the fireball
+        for (let k = 0; k < 2; k++) {
+          const rPos = origin.clone().addScaledVector(fbDir, 2.8 + k * 2.4);
+          this.spawnRuneCircle(rPos, fbDir, k === 0 ? 0xf97316 : 0xfde047, 1.8, 4.8 + k, 0.72, 0.2, 4.2);
+        }
+        this.spawnShockwaveDome(origin.clone().addScaledVector(fbDir, 4.2), 0xff6b00, 0.6, 3.8, 0.38);
+        this.spawnEnergyPillar(targetFloor, 0xf97316, 0xfde047, 1.6, 18, 0.55);
+        this.spawnBurst(origin.clone().addScaledVector(fbDir, 2.6), 0xfde047, 16, 10);
+        this.spawnBurst(origin.clone().addScaledVector(fbDir, 2.4), 0x26120c, 10, 6);
+        callbacks.onImpactFlash?.('#f97316', 44, 5.8);
         break;
       }
 
       case 'void_purple': {
+        const vpDir = dir.clone().normalize();
+        const vpStart = origin.clone().addScaledVector(vpDir, 2.4);
         const group = new THREE.Group();
-        const coreMat = createPlasmaOrbMaterial(0x0b021a, 0x6d28d9, 0x38e8ff, 3.1, 2.9, 0.98, false);
+        const coreMat = createPlasmaOrbMaterial(0x0b021a, 0x6d28d9, 0x38e8ff, 3.1, 2.9, 0.96, false);
         const coronaMat = createCoronaMaterial(0xa855f7, 2.0, 1.5, 8.0);
         const ringMat = createCoronaMaterial(0xf472b6, 1.4, 1.4, 6.0);
         const core = new THREE.Mesh(this.sharedUnitSphere, coreMat);
-        core.scale.setScalar(1.12);
+        core.scale.setScalar(1.08);
         const corona = new THREE.Mesh(this.sharedUnitSphere, coronaMat);
-        corona.scale.setScalar(1.7);
+        corona.scale.setScalar(1.64);
         const r1 = new THREE.Mesh(this.sharedRingGeo, ringMat);
         r1.scale.setScalar(1.85);
         r1.rotation.x = Math.PI * 0.42;
@@ -1552,12 +1500,12 @@ export class SpellVFXManager {
         r2.scale.setScalar(2.15);
         r2.rotation.y = Math.PI * 0.48;
         group.add(core, corona, r1, r2);
-        group.position.copy(origin);
+        group.position.copy(vpStart);
         this.root.add(group);
         this.projectiles.push({
           mesh: group,
           spellId,
-          pos: origin.clone(),
+          pos: vpStart,
           vel: dir.multiplyScalar(40),
           radius: 1.5,
           damage: 90,
@@ -1574,11 +1522,20 @@ export class SpellVFXManager {
           lightDistance: 18,
           lightPriority: 9,
         });
+        // Iconic Red + Blue converging orbs spiraling into Hollow Purple + crackling violet arcs!
+        this.spawnConvergingOrbs(vpStart, vpDir, 0xf43f5e, 0x38bdf8, 0xc084fc, 0.42);
+        this.spawnRuneCircle(vpStart.clone().addScaledVector(vpDir, -0.5), vpDir, 0xc084fc, 1.6, 7.6, 0.72, 0, 3.8);
+        this.spawnBranchingLightning(vpStart.clone().add(new THREE.Vector3(-2.6, 1.2, 0)), vpStart, 0xf472b6, 0.42);
+        this.spawnBranchingLightning(vpStart.clone().add(new THREE.Vector3(2.6, -1.0, 0)), vpStart, 0x38bdf8, 0.42);
+        this.spawnEnergyPillar(playerPos, 0xa855f7, 0x38bdf8, 1.8, 22, 0.65);
+        callbacks.onCinemaOverlay?.('solar', 110);
         callbacks.onImpactFlash?.('#a855f7', 44, 6.0);
         break;
       }
 
       case 'spiral_wind': {
+        const swDir = dir.clone().normalize();
+        const swStart = origin.clone().addScaledVector(swDir, 1.9);
         const group = new THREE.Group();
         const coreMat = createPlasmaOrbMaterial(0xf0f9ff, 0x38bdf8, 0x0284c7, 5.8, 3.6, 0.92, true);
         const ringMat = createCoronaMaterial(0x7dd3fc, 1.3, 1.3, 12.0);
@@ -1591,12 +1548,12 @@ export class SpellVFXManager {
           group.add(r);
         }
         group.add(core);
-        group.position.copy(origin);
+        group.position.copy(swStart);
         this.root.add(group);
         this.projectiles.push({
           mesh: group,
           spellId,
-          pos: origin.clone(),
+          pos: swStart,
           vel: dir.multiplyScalar(56),
           radius: 1.05,
           damage: 56,
@@ -1613,6 +1570,10 @@ export class SpellVFXManager {
           lightDistance: 13,
           lightPriority: 6,
         });
+        this.spawnRuneCircle(swStart, swDir, 0x7dd3fc, 1.1, 4.6, 0.56, 0, 7.2);
+        this.spawnShockwaveDome(swStart, 0xbae6fd, 0.5, 4.2, 0.36);
+        this.spawnEnergyPillar(playerPos, 0x38bdf8, 0xf0f9ff, 1.35, 16, 0.45);
+        this.spawnBurst(swStart, 0xe0f2fe, 14, 11);
         break;
       }
 
@@ -1620,6 +1581,9 @@ export class SpellVFXManager {
         this.aegisTimer = 7.0;
         this.aegisGroup.visible = true;
         this.spawnShockwave(playerPos, 0x818cf8, 0.8, 6.2, 0.55);
+        this.spawnRuneCircle(playerPos.clone().add(new THREE.Vector3(0, 0.3, 0)), this._up, 0xfde047, 1.4, 5.8, 0.9, 0.25, 2.2);
+        this.spawnRuneCircle(playerPos.clone().addScaledVector(dir, -1.2).add(new THREE.Vector3(0, 1.7, 0)), dir, 0x67e8f9, 1.2, 3.8, 0.95, 0, -2.0);
+        this.spawnEnergyPillar(playerPos, 0x67e8f9, 0xfde047, 1.6, 18, 0.62);
         this.spawnBurst(playerPos, 0x67e8f9, 26, 8.5);
         audio.playImpactBoom(0.42);
         callbacks.onImpactFlash?.('#818cf8', 35, 3.5);
@@ -1632,8 +1596,20 @@ export class SpellVFXManager {
         this.domainCenter.copy(playerPos);
         this.domainDome.position.set(playerPos.x, playerPos.y - 2, playerPos.z);
         this.domainDome.visible = true;
-        this.spawnShockwave(playerPos, 0xf43f5e, 1.5, 22, 0.9);
+        this.spawnShockwave(playerPos, 0xf43f5e, 1.5, 24, 0.92);
+        this.spawnShockwaveDome(playerPos, 0xff1e4d, 1.5, 22, 0.78);
+        this.spawnRuneCircle(playerPos.clone().add(new THREE.Vector3(0, 0.4, 0)), this._up, 0xff1e4d, 2.5, 19.0, 1.0, 0.8, 1.8);
+        this.spawnRuneCircle(playerPos.clone().add(new THREE.Vector3(0, 2.8, 0)), this._up, 0xfb7185, 2.0, 14.5, 0.92, 2.6, -2.4);
+        this.spawnEnergyPillar(playerPos, 0xff1e4d, 0x1a020a, 3.2, 42, 0.95);
         this.spawnBurst(playerPos, 0xff2a55, 34, 14);
+        const domainBlastOrigin = playerPos.clone().addScaledVector(dir, 9.5);
+        domainBlastOrigin.y = playerPos.y + 0.5;
+        const initRes = destruction.applyExplosion(domainBlastOrigin, 22, 54, 0xff1e4d);
+        if (initRes.hits > 0) {
+          audio.playImpactBoom(0.75);
+          callbacks.onHit(initRes.shattered, initRes.hits, 0.55, 0.02);
+        }
+        callbacks.onCinemaOverlay?.('solar', 110);
         callbacks.onImpactFlash?.('#ff1e4d', 48, 8.5);
         break;
       }
@@ -1642,12 +1618,21 @@ export class SpellVFXManager {
         this.beamTimer = 1.65;
         this.beamDamageAccum = 0;
         this.beamGroup.visible = true;
-        this.spawnShockwave(origin, 0x38e8ff, 0.5, 4.5, 0.45);
+        this.spawnShockwave(origin, 0x38e8ff, 0.5, 4.8, 0.45);
+        this.spawnShockwaveDome(origin, 0x38e8ff, 0.6, 5.2, 0.45);
+        this.spawnRuneCircle(origin.clone().addScaledVector(dir, 0.9), dir, 0x38e8ff, 1.2, 4.6, 0.85, 0, 5.2);
+        this.spawnRuneCircle(origin.clone().addScaledVector(dir, 2.4), dir, 0xe0f2fe, 0.9, 3.6, 0.72, 0, -6.2);
+        this.spawnEnergyPillar(playerPos, 0x38e8ff, 0x1d4ed8, 1.5, 18, 0.58);
+        callbacks.onCinemaOverlay?.('solar', 95);
         callbacks.onImpactFlash?.('#38e8ff', 42, 7.5);
         break;
       }
 
       case 'shadow_hounds': {
+        // Summoning ink portal seal beneath hero + dramatic shadow burst
+        this.spawnRuneCircle(playerPos.clone().add(new THREE.Vector3(0, 0.25, 0)), this._up, 0x38bdf8, 1.8, 7.2, 0.78, 0.15, -3.2);
+        this.spawnEnergyPillar(playerPos, 0x38bdf8, 0x050814, 1.9, 14, 0.46);
+        this.spawnBurst(origin, 0x0a0d1a, 20, 8);
         for (let i = 0; i < 3; i++) {
           const { group, mats } = this.buildShadowHoundMesh();
           const spread = (i - 1) * 0.16;
@@ -1691,25 +1676,41 @@ export class SpellVFXManager {
           c.shootTimer = 0.25 + Math.random() * 0.35;
         }
         this.spawnShockwave(playerPos, 0x38bdf8, 0.8, 7.5, 0.52);
+        this.spawnRuneCircle(playerPos.clone().add(new THREE.Vector3(0, 0.3, 0)), this._up, 0x7dd3fc, 1.6, 8.2, 0.82, 0.2, 3.4);
+        this.spawnBurst(playerPos, 0xf1f5f9, 26, 8.5);
         this.spawnBurst(playerPos, 0x7dd3fc, 28, 9.5);
         callbacks.onImpactFlash?.('#38bdf8', 35, 4.0);
         break;
       }
 
       case 'lightning_blade': {
-        // Crackling storm dash + piercing lightning strike
-        const targetPos = origin.clone().addScaledVector(dir, 14);
-        this.spawnLightningBolt(origin, targetPos, 0x60a5fa, 0.38);
-        this.spawnLightningBolt(origin, targetPos.clone().add(new THREE.Vector3(0.4, 0.3, -0.3)), 0xf0f9ff, 0.32);
-        this.spawnBurst(origin, 0x7dd3fc, 26, 12);
-        this.spawnShockwave(playerPos, 0x60a5fa, 0.6, 5.8, 0.42);
-        const res = destruction.applyExplosion(targetPos, 5.5, 72, 0x60a5fa);
-        callbacks.onCombatDamage?.(targetPos, 6.2, 82, 0x60a5fa);
+        // Giant overhead ornate cyan sky spell circle raining forked Zeus lightning straight down!
+        const targetPos = origin.clone().addScaledVector(dir, 16);
+        const skyCirclePos = new THREE.Vector3(targetPos.x, targetPos.y + 18, targetPos.z);
+        this.spawnRuneCircle(origin.clone().addScaledVector(dir, 1.6), dir, 0x38e8ff, 1.4, 5.8, 0.56, 0, 6.2);
+        this.spawnRuneCircle(skyCirclePos, this._up, 0x60a5fa, 3.2, 12.5, 0.96, 0, -4.4);
+        this.spawnRuneCircle(new THREE.Vector3(targetPos.x, Math.max(0.35, targetPos.y - 1.1), targetPos.z), this._up, 0x7dd3fc, 2.0, 9.5, 0.72, 0.2, 3.8);
+        this.spawnEnergyPillar(targetPos, 0xe0f2fe, 0x38bdf8, 1.8, 28, 0.48);
+        this.spawnBranchingLightning(origin, targetPos, 0x60a5fa, 0.48);
+        this.spawnBranchingLightning(skyCirclePos, targetPos, 0xe0f2fe, 0.62);
+        this.spawnBranchingLightning(
+          new THREE.Vector3(targetPos.x + 2.6, skyCirclePos.y, targetPos.z - 2.0),
+          new THREE.Vector3(targetPos.x + 1.2, targetPos.y, targetPos.z - 0.8),
+          0x38e8ff,
+          0.52,
+        );
+        this.spawnBurst(origin.clone().addScaledVector(dir, 2.6), 0x7dd3fc, 18, 11);
+        this.spawnBurst(targetPos, 0xe0f2fe, 24, 13);
+        this.spawnShockwave(playerPos, 0x60a5fa, 0.8, 8.2, 0.48);
+        this.spawnShockwaveDome(targetPos, 0x60a5fa, 1.2, 9.2, 0.52);
+        const res = destruction.applyExplosion(targetPos, 6.4, 86, 0x60a5fa);
+        callbacks.onCombatDamage?.(targetPos, 7.2, 94, 0x60a5fa);
         if (res.hits > 0) {
-          audio.playImpactBoom(0.75);
-          callbacks.onHit(res.shattered, res.hits, 0.68, 0.028);
+          audio.playImpactBoom(0.86);
+          callbacks.onHit(res.shattered, res.hits, 0.82, 0.03);
         }
-        callbacks.onImpactFlash?.('#60a5fa', 42, 7.0);
+        callbacks.onCinemaOverlay?.('solar', 150);
+        callbacks.onImpactFlash?.('#60a5fa', 48, 8.0);
         break;
       }
 
@@ -1717,29 +1718,32 @@ export class SpellVFXManager {
         const group = new THREE.Group();
         const coreMat = createPlasmaOrbMaterial(0xf8fafc, 0x38e8ff, 0x0284c7, 2.2, 1.85, 0.96, false);
         const coronaMat = createCoronaMaterial(0x7dd3fc, 1.9, 1.45, 5.5);
-        const ringMat = createCoronaMaterial(0xbae6fd, 1.2, 1.25, 4.0);
+        const ringMat = createCoronaMaterial(0xfde047, 1.2, 1.25, 4.0);
         const core = new THREE.Mesh(this.sharedUnitSphere, coreMat);
-        core.scale.setScalar(2.35);
+        core.scale.setScalar(1.78);
         const corona = new THREE.Mesh(this.sharedUnitSphere, coronaMat);
-        corona.scale.setScalar(3.25);
+        corona.scale.setScalar(2.42);
         const ring = new THREE.Mesh(this.sharedRingGeo, ringMat);
-        ring.scale.setScalar(3.6);
+        ring.scale.setScalar(2.85);
         ring.rotation.x = Math.PI * 0.44;
-        group.add(core, corona, ring);
-        const spawn = origin.clone().add(new THREE.Vector3(0, 2.6, 0));
+        const ringB = new THREE.Mesh(this.sharedRingGeo, coronaMat);
+        ringB.scale.setScalar(3.15);
+        ringB.rotation.y = Math.PI * 0.42;
+        group.add(core, corona, ring, ringB);
+        const spawn = playerPos.clone().add(new THREE.Vector3(0, 5.6, 0)).addScaledVector(dir, 4.4);
         group.position.copy(spawn);
         this.root.add(group);
         this.projectiles.push({
           mesh: group,
           spellId,
           pos: spawn,
-          vel: dir.multiplyScalar(30),
-          radius: 2.55,
+          vel: dir.multiplyScalar(32),
+          radius: 2.65,
           damage: 145,
           age: 0,
-          maxAge: 3.2,
-          gravityPull: 8.0,
-          aoeRadius: 11.5,
+          maxAge: 3.4,
+          gravityPull: 8.5,
+          aoeRadius: 11.8,
           shake: 0.96,
           hitstop: 0.028,
           colorHex: 0x38e8ff,
@@ -1749,14 +1753,29 @@ export class SpellVFXManager {
           lightDistance: 24,
           lightPriority: 10,
         });
-        callbacks.onImpactFlash?.('#7dd3fc', 48, 8.0);
+        callbacks.onLevitate?.(12.5);
+        // 3 stacked golden-cyan sky-rise ritual circles + soaring vertical convergence pillar + sky arcs!
+        this.spawnRuneCircle(playerPos.clone().add(new THREE.Vector3(0, 0.5, 0)), this._up, 0x38e8ff, 2.4, 13.5, 1.25, 2.4, 2.4);
+        this.spawnRuneCircle(playerPos.clone().add(new THREE.Vector3(0, 3.6, 0)), this._up, 0xfde047, 2.0, 10.6, 1.15, 3.2, -3.2);
+        this.spawnRuneCircle(playerPos.clone().add(new THREE.Vector3(0, 6.8, 0)), this._up, 0xe0f2fe, 1.6, 8.8, 1.0, 2.8, 3.8);
+        this.spawnEnergyPillar(playerPos, 0x38e8ff, 0xfde047, 3.0, 44, 1.05);
+        this.spawnBranchingLightning(spawn.clone().add(new THREE.Vector3(-4.5, 4.5, -2)), spawn, 0x7dd3fc, 0.65);
+        this.spawnBranchingLightning(spawn.clone().add(new THREE.Vector3(4.5, 4.2, 2)), spawn, 0xfde047, 0.65);
+        callbacks.onCinemaOverlay?.('solar', 180);
+        callbacks.onImpactFlash?.('#7dd3fc', 54, 8.8);
         break;
       }
 
       case 'dimensional_cleave': {
-        this.spawnSlashArc(origin, dir.multiplyScalar(63), 0x38e8ff, 0xf0f9ff, 1.0, false, 78);
-        this.spawnBurst(origin, 0x38e8ff, 22, 11);
-        callbacks.onImpactFlash?.('#e0f2fe', 40, 6.2);
+        const slashAngle = (Math.random() - 0.5) * 44 - 18;
+        const cleaveDir = dir.clone().normalize();
+        const cleavePos = origin.clone().addScaledVector(cleaveDir, 2.2);
+        this.spawnSlashArc(cleavePos, cleaveDir.clone().multiplyScalar(68), 0x38e8ff, 0xf0f9ff, 1.38, false, 88);
+        this.spawnSlashArc(cleavePos.clone().addScaledVector(cleaveDir, 0.8), cleaveDir.clone().multiplyScalar(64), 0x818cf8, 0xe0f2fe, 1.15, false, 44);
+        this.spawnRuneCircle(origin.clone().addScaledVector(cleaveDir, 2.6), cleaveDir, 0xe0f2fe, 1.4, 6.6, 0.48, 0, 8.5);
+        this.spawnBurst(origin.clone().addScaledVector(cleaveDir, 3.2), 0x38e8ff, 26, 12.5);
+        callbacks.onCinemaOverlay?.('cleave', 210, slashAngle);
+        callbacks.onImpactFlash?.('#e0f2fe', 48, 7.4);
         break;
       }
     }
@@ -1855,6 +1874,144 @@ export class SpellVFXManager {
     });
   }
 
+  private spawnShockwaveDome(
+    pos: THREE.Vector3,
+    colorHex: number,
+    startScale: number,
+    endScale: number,
+    maxAge: number,
+  ): void {
+    const mat = createCoronaMaterial(colorHex, 5.4, 0.78, 3.0);
+    const mesh = new THREE.Mesh(this.sharedUnitSphere, mat);
+    mesh.position.copy(pos);
+    mesh.scale.setScalar(startScale);
+    this.root.add(mesh);
+    this.shockDomes.push({
+      mesh,
+      material: mat,
+      age: 0,
+      maxAge,
+      startScale,
+      endScale,
+    });
+  }
+
+  private spawnRuneCircle(
+    pos: THREE.Vector3,
+    normalDir: THREE.Vector3,
+    colorHex: number,
+    startScale: number,
+    endScale: number,
+    maxAge: number,
+    riseSpeed: number,
+    rotSpeed: number,
+  ): void {
+    const mat = new THREE.MeshBasicMaterial({
+      map: this.runeCircleTex,
+      color: colorHex,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(this.sharedRunePlaneGeo, mat);
+    mesh.position.copy(pos);
+    mesh.lookAt(pos.clone().add(normalDir));
+    mesh.scale.setScalar(startScale);
+    this.root.add(mesh);
+    this.runeCircles.push({
+      mesh,
+      material: mat,
+      age: 0,
+      maxAge,
+      startScale,
+      endScale,
+      riseSpeed,
+      rotSpeed,
+    });
+  }
+
+  private spawnEnergyPillar(
+    pos: THREE.Vector3,
+    colorHex: number,
+    edgeHex: number,
+    baseRadius: number,
+    height: number,
+    maxAge: number,
+  ): void {
+    const mat = createEnergyPillarMaterial(colorHex, edgeHex);
+    const mesh = new THREE.Mesh(this.sharedPillarGeo, mat);
+    mesh.position.set(pos.x, Math.max(0, pos.y) + height * 0.48, pos.z);
+    mesh.scale.set(baseRadius, height, baseRadius);
+    this.root.add(mesh);
+    this.pillars.push({
+      mesh,
+      material: mat,
+      age: 0,
+      maxAge,
+      baseRadius,
+    });
+  }
+
+  private spawnConvergingOrbs(
+    center: THREE.Vector3,
+    forwardDir: THREE.Vector3,
+    colorA: number,
+    colorB: number,
+    burstColor: number,
+    maxAge: number,
+  ): void {
+    const group = new THREE.Group();
+    const matA = createPlasmaOrbMaterial(0xfff1f2, colorA, 0xbe123c, 5.2, 3.0, 0.94, true);
+    const matB = createPlasmaOrbMaterial(0xf0f9ff, colorB, 0x1d4ed8, 5.2, 3.0, 0.94, true);
+    const orbA = new THREE.Mesh(this.sharedUnitSphere, matA);
+    const orbB = new THREE.Mesh(this.sharedUnitSphere, matB);
+    orbA.scale.setScalar(0.68);
+    orbB.scale.setScalar(0.68);
+    group.add(orbA, orbB);
+    this.root.add(group);
+    const axisRight = new THREE.Vector3().crossVectors(forwardDir, this._up);
+    if (axisRight.lengthSq() < 0.01) axisRight.set(1, 0, 0);
+    axisRight.normalize();
+    const axisUp = new THREE.Vector3().crossVectors(axisRight, forwardDir).normalize();
+    this.convergingPairs.push({
+      group,
+      orbA,
+      orbB,
+      mats: [matA, matB],
+      center: center.clone(),
+      axisRight,
+      axisUp,
+      age: 0,
+      maxAge,
+      burstColor,
+    });
+  }
+
+  private spawnBranchingLightning(
+    start: THREE.Vector3,
+    end: THREE.Vector3,
+    colorHex: number,
+    maxAge: number,
+  ): void {
+    this.spawnLightningBolt(start, end, 0xf0f9ff, maxAge);
+    this.spawnLightningBolt(start, end, colorHex, maxAge * 1.08);
+    // 4 jagged forked sub-branches radiating outward
+    for (let f = 0; f < 4; f++) {
+      const midT = 0.25 + f * 0.16;
+      const forkStart = new THREE.Vector3().lerpVectors(start, end, midT);
+      const forkEnd = forkStart.clone().add(
+        new THREE.Vector3(
+          (Math.random() - 0.5) * 9.5,
+          (Math.random() - 0.5) * 6.5,
+          (Math.random() - 0.5) * 9.5,
+        ),
+      );
+      this.spawnLightningBolt(forkStart, forkEnd, f % 2 === 0 ? colorHex : 0xbae6fd, maxAge * 0.85);
+    }
+  }
+
   private spawnLightningBolt(
     start: THREE.Vector3,
     end: THREE.Vector3,
@@ -1902,8 +2059,8 @@ export class SpellVFXManager {
         Math.sin(theta) * Math.cos(phi) * mag,
       );
       p.age = 0;
-      p.maxAge = 0.42 + Math.random() * 0.48;
-      p.size = 0.45 + Math.random() * 0.9;
+      p.maxAge = 0.38 + Math.random() * 0.42;
+      p.size = 0.42 + Math.random() * 0.68;
       p.color.copy(color);
     }
   }
@@ -1971,25 +2128,33 @@ export class SpellVFXManager {
       }
       this.kon.glbRig?.update(dt);
 
+      if (this.kon.spriteMat) {
+        this.kon.spriteMat.opacity = fade;
+      }
+      if (this.kon.echoMat) {
+        this.kon.echoMat.opacity = 0.42 * fade;
+      }
       if (t < 0.32) {
-        this.kon.upperJaw.rotation.x = -0.38 * easeOut;
-        this.kon.lowerJaw.rotation.x = 0.62 * easeOut;
+        this.kon.upperJaw.position.y = 0.25 * easeOut;
+        this.kon.lowerJaw.position.y = -0.18 * easeOut;
       } else {
         const snapT = Math.min(1, (t - 0.32) / 0.08);
-        this.kon.upperJaw.rotation.x = THREE.MathUtils.lerp(-0.38, 0.04, snapT);
-        this.kon.lowerJaw.rotation.x = THREE.MathUtils.lerp(0.62, -0.02, snapT);
+        this.kon.upperJaw.position.y = THREE.MathUtils.lerp(0.25, -0.06, snapT);
+        this.kon.lowerJaw.position.y = THREE.MathUtils.lerp(-0.18, 0.04, snapT);
       }
 
       if (!this.kon.snapped && t >= 0.36) {
         this.kon.snapped = true;
-        const res = destruction.applyExplosion(this.kon.targetPos, 8.2, 130, 0xff2a55);
-        callbacks.onCombatDamage?.(this.kon.targetPos, 10.5, 165, 0xff2a55);
-        this.spawnShockwave(this.kon.targetPos, 0xff2a55, 1.8, 13.5, 0.58);
-        this.spawnBurst(this.kon.targetPos, 0xfb7185, 42, 17);
-        this.spawnBurst(this.kon.originPos, 0x38e8ff, 22, 11);
+        const res = destruction.applyExplosion(this.kon.targetPos, 8.8, 138, 0xff2a55);
+        callbacks.onCombatDamage?.(this.kon.targetPos, 11.2, 175, 0xff2a55);
+        this.spawnShockwave(this.kon.targetPos, 0xff2a55, 1.8, 14.5, 0.62);
+        this.spawnShockwaveDome(this.kon.targetPos, 0xfb923c, 1.2, 11.5, 0.58);
+        this.spawnBurst(this.kon.targetPos, 0x0b020a, 34, 14);
+        this.spawnBurst(this.kon.targetPos, 0xfb7185, 40, 17);
+        this.spawnBurst(this.kon.originPos, 0xf97316, 22, 11);
         audio.playImpactBoom(1.0);
         callbacks.onHit(res.shattered, Math.max(1, res.hits), 1.0, 0.028);
-        callbacks.onImpactFlash?.('#ff2a55', 36, 9.5);
+        callbacks.onImpactFlash?.('#ff2a55', 40, 9.5);
       }
 
       this.requestLight(this.kon.group.position, 0xff2a55, 5.5 * fade, 24, 11);
@@ -2011,14 +2176,23 @@ export class SpellVFXManager {
       this.domainSlashTimer -= dt;
       if (this.domainSlashTimer <= 0) {
         this.domainSlashTimer = 0.24;
-        const ang = Math.random() * Math.PI * 2;
-        const rad = 3.5 + Math.random() * 14;
-        const slashPos = new THREE.Vector3(
-          this.domainCenter.x + Math.cos(ang) * rad,
-          this.domainCenter.y + 1.2 + Math.random() * 5.0,
-          this.domainCenter.z + Math.sin(ang) * rad,
+        const targets = destruction.getColliders().filter(
+          (c) => c.intact && Math.hypot(c.x - this.domainCenter.x, c.z - this.domainCenter.z) <= 28,
         );
-        this.spawnSlashArc(slashPos, new THREE.Vector3(), 0xff1e4d, 0xffe4e6, 1.15, true, 36);
+        let slashPos: THREE.Vector3;
+        if (targets.length > 0 && Math.random() < 0.72) {
+          const pick = targets[Math.floor(Math.random() * targets.length)];
+          slashPos = new THREE.Vector3(pick.x, Math.min(pick.height * 0.55, 5.5) + Math.random() * 1.6, pick.z);
+        } else {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 3.5 + Math.random() * 18;
+          slashPos = new THREE.Vector3(
+            this.domainCenter.x + Math.cos(ang) * rad,
+            this.domainCenter.y + 1.2 + Math.random() * 5.0,
+            this.domainCenter.z + Math.sin(ang) * rad,
+          );
+        }
+        this.spawnSlashArc(slashPos, new THREE.Vector3(), 0xff1e4d, 0xffe4e6, 1.28, true, 46);
         audio.playSlash();
       }
       this.requestLight(
@@ -2183,12 +2357,17 @@ export class SpellVFXManager {
         if (!expired || hitPillar || hitGround) {
           const res = destruction.applyExplosion(p.pos, p.aoeRadius, p.damage, p.colorHex);
           callbacks.onCombatDamage?.(p.pos, Math.max(4.5, p.aoeRadius * 1.15), p.damage * 1.1, p.colorHex);
-          this.spawnShockwave(p.pos, p.colorHex, 0.9, p.aoeRadius * 1.35, 0.58);
-          this.spawnBurst(p.pos, p.colorHex, 28, 12);
+          this.spawnShockwave(p.pos, p.colorHex, 0.9, p.aoeRadius * 1.4, 0.58);
+          this.spawnShockwaveDome(p.pos, p.colorHex, 0.85, p.aoeRadius * 1.25, 0.62);
+          this.spawnBurst(p.pos, p.colorHex, 32, 13);
+          if (p.spellId === 'great_fireball' || p.spellId === 'spirit_bomb' || p.spellId === 'void_purple') {
+            this.spawnBurst(p.pos.clone().add(new THREE.Vector3(0, 1.8, 0)), 0x11070d, 22, 10);
+            callbacks.onCinemaOverlay?.('solar', p.spellId === 'spirit_bomb' ? 145 : 115);
+          }
           audio.playImpactBoom(Math.min(1, p.damage / 100));
           callbacks.onHit(res.shattered, Math.max(1, res.hits), p.shake, p.hitstop);
           if (res.shattered > 0) {
-            callbacks.onImpactFlash?.(p.flashHex, 40, 5.2);
+            callbacks.onImpactFlash?.(p.flashHex, 42, 5.8);
           }
         }
         this.disposeProjectile(p);
@@ -2243,6 +2422,39 @@ export class SpellVFXManager {
       }
     }
 
+    // 8b. Transparent Air-Compression Shockwave Domes
+    for (let i = this.shockDomes.length - 1; i >= 0; i--) {
+      const d = this.shockDomes[i];
+      d.age += dt;
+      const t = Math.min(1, d.age / d.maxAge);
+      const ease = 1 - Math.pow(1 - t, 3);
+      d.mesh.scale.setScalar(THREE.MathUtils.lerp(d.startScale, d.endScale, ease));
+      d.material.uniforms.uTime.value = elapsed;
+      d.material.uniforms.uIntensity.value = Math.pow(1 - t, 1.8) * 0.85;
+      if (d.age >= d.maxAge) {
+        this.root.remove(d.mesh);
+        d.material.dispose();
+        this.shockDomes.splice(i, 1);
+      }
+    }
+
+    // 8c. Stacked Rotating Magic Rune Circles
+    for (let i = this.runeCircles.length - 1; i >= 0; i--) {
+      const c = this.runeCircles[i];
+      c.age += dt;
+      const t = Math.min(1, c.age / c.maxAge);
+      const ease = 1 - Math.pow(1 - t, 3);
+      c.mesh.scale.setScalar(THREE.MathUtils.lerp(c.startScale, c.endScale, ease));
+      c.mesh.position.y += c.riseSpeed * dt;
+      c.mesh.rotation.z += c.rotSpeed * dt;
+      c.material.opacity = t < 0.18 ? t / 0.18 : (1 - (t - 0.18) / 0.82) * 0.9;
+      if (c.age >= c.maxAge) {
+        this.root.remove(c.mesh);
+        c.material.dispose();
+        this.runeCircles.splice(i, 1);
+      }
+    }
+
     // 9. Lightning Bolts
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i];
@@ -2253,6 +2465,52 @@ export class SpellVFXManager {
         b.line.geometry.dispose();
         b.material.dispose();
         this.bolts.splice(i, 1);
+      }
+    }
+
+    // 9b. Rising Vertical Sky Energy Pillars
+    for (let i = this.pillars.length - 1; i >= 0; i--) {
+      const pl = this.pillars[i];
+      pl.age += dt;
+      const t = Math.min(1, pl.age / pl.maxAge);
+      pl.material.uniforms.uTime.value = elapsed;
+      const widthCurve = t < 0.16 ? 0.4 + (t / 0.16) * 0.85 : 1.25 * (1 - (t - 0.16) * 0.72);
+      pl.mesh.scale.x = pl.baseRadius * Math.max(0.15, widthCurve);
+      pl.mesh.scale.z = pl.mesh.scale.x;
+      pl.material.uniforms.uOpacity.value = Math.sin(t * Math.PI) * 0.82;
+      if (pl.age >= pl.maxAge) {
+        this.root.remove(pl.mesh);
+        pl.material.dispose();
+        this.pillars.splice(i, 1);
+      }
+    }
+
+    // 9c. Converging Red/Blue Orbs (Hollow Purple fusion choreography)
+    for (let i = this.convergingPairs.length - 1; i >= 0; i--) {
+      const cp = this.convergingPairs[i];
+      cp.age += dt;
+      const t = Math.min(1, cp.age / cp.maxAge);
+      const radius = (1 - t * t) * 2.8;
+      const angle = t * Math.PI * 3.2;
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      cp.orbA.position
+        .copy(cp.center)
+        .addScaledVector(cp.axisRight, cosA * radius)
+        .addScaledVector(cp.axisUp, sinA * radius * 0.55);
+      cp.orbB.position
+        .copy(cp.center)
+        .addScaledVector(cp.axisRight, -cosA * radius)
+        .addScaledVector(cp.axisUp, -sinA * radius * 0.55);
+      for (const m of cp.mats) m.uniforms.uTime.value = elapsed;
+      const orbScale = 0.72 * (1 - t * 0.35);
+      cp.orbA.scale.setScalar(orbScale);
+      cp.orbB.scale.setScalar(orbScale);
+      if (cp.age >= cp.maxAge) {
+        this.spawnBurst(cp.center, cp.burstColor, 20, 11);
+        this.root.remove(cp.group);
+        for (const m of cp.mats) m.dispose();
+        this.convergingPairs.splice(i, 1);
       }
     }
 
@@ -2274,8 +2532,13 @@ export class SpellVFXManager {
       p.pos.addScaledVector(p.vel, dt);
       const life = 1 - p.age / p.maxAge;
       this.dummy.position.copy(p.pos);
-      this.dummy.rotation.set(p.age * 7, p.age * 5, 0);
-      this.dummy.scale.setScalar(p.size * life);
+      if (p.vel.lengthSq() > 0.01) {
+        this._tmpDir.copy(p.vel).normalize();
+        this._quat.setFromUnitVectors(this._up, this._tmpDir);
+        this.dummy.quaternion.copy(this._quat);
+      }
+      const s = p.size * life;
+      this.dummy.scale.set(s * 0.52, s * 2.85, s * 0.52);
       this.dummy.updateMatrix();
       this.particleMesh.setMatrixAt(i, this.dummy.matrix);
       this.particleMesh.setColorAt(i, p.color);
@@ -2356,7 +2619,6 @@ export class SpellVFXManager {
         callbacks.onImpactFlash?.(`#${orb.colorHex.toString(16).padStart(6, '0')}`, 36, 4.5);
       }
     }
-    void this._quat;
   }
 
   public dispose(): void {
@@ -2374,6 +2636,12 @@ export class SpellVFXManager {
     this.beamFlareMat.dispose();
     this.aegisMat.dispose();
     this.kon.portalMat.dispose();
+    this.kon.spriteMat?.dispose();
+    this.kon.echoMat?.dispose();
+    this.konSpriteTex.dispose();
+    this.runeCircleTex.dispose();
+    this.sharedRunePlaneGeo.dispose();
+    this.sharedPillarGeo.dispose();
     for (const g of this.kon.disposeGeos) g.dispose();
     for (const m of this.kon.bodyMats) m.dispose();
     this.kon.glbRig?.dispose();

@@ -38,14 +38,14 @@ function getPalmScale(lm: HandLandmark[]): number {
 
 function isFingerExtended(lm: HandLandmark[], tip: number, pip: number, mcp: number): boolean {
   const wrist = lm[0];
-  return dist2D(wrist, lm[tip]) > dist2D(wrist, lm[pip]) * 1.07 &&
-    dist2D(wrist, lm[tip]) > dist2D(wrist, lm[mcp]) * 1.24;
+  return dist2D(wrist, lm[tip]) > dist2D(wrist, lm[pip]) * 1.04 &&
+    dist2D(wrist, lm[tip]) > dist2D(wrist, lm[mcp]) * 1.18;
 }
 
 function isFingerCurled(lm: HandLandmark[], tip: number, pip: number, mcp: number): boolean {
   const wrist = lm[0];
-  return dist2D(wrist, lm[tip]) < dist2D(wrist, lm[pip]) * 1.05 ||
-    dist2D(wrist, lm[tip]) < dist2D(wrist, lm[mcp]) * 1.19;
+  return dist2D(wrist, lm[tip]) < dist2D(wrist, lm[pip]) * 1.06 ||
+    dist2D(wrist, lm[tip]) < dist2D(wrist, lm[mcp]) * 1.21;
 }
 
 /**
@@ -201,10 +201,10 @@ export function classifyHandLandmarks(hands: HandLandmark[][]): GestureDetection
     };
   }
 
-  // 8) Pinched Fingers (Void Purple)
+  // 8) Pinched Fingers (Void Purple — generous tolerance for tilted/sideways hands)
   const pinchMin = Math.min(dist2D(lm[4], lm[8]), dist2D(lm[4], lm[12])) / scale;
-  if (pinchMin < 0.38) {
-    const conf = Math.min(0.98, 0.86 + Math.max(0, 0.38 - pinchMin) * 0.32);
+  if (pinchMin < 0.44) {
+    const conf = Math.min(0.98, 0.86 + Math.max(0, 0.44 - pinchMin) * 0.3);
     return {
       gesture: 'pinched_fingers',
       spellId: getSpellByGesture('pinched_fingers')?.id ?? 'void_purple',
@@ -298,6 +298,28 @@ export class GestureStabilizer {
     this.heldMs = 0;
     this.confirmedGesture = 'none';
   }
+}
+
+/**
+ * Generates a natural relaxed resting open-hand wireframe with subtle organic breathing
+ * sway so the player hand does not spawn locked in a casting sign.
+ */
+export function buildRelaxedHandPose(time: number): HandLandmark[][] {
+  const breathe = Math.sin(time * 1.9) * 0.011;
+  const sway = Math.cos(time * 1.15) * 0.008;
+  const p = (x: number, y: number): HandLandmark => ({
+    x: 0.52 + x + sway,
+    y: 0.59 + y + breathe,
+    z: 0,
+  });
+  return [[
+    p(0.0, 0.24),
+    p(-0.075, 0.175), p(-0.135, 0.105), p(-0.17, 0.03), p(-0.185, -0.04),
+    p(-0.055, 0.02), p(-0.068, -0.08), p(-0.072, -0.155), p(-0.068, -0.215),
+    p(-0.005, 0.005), p(-0.008, -0.095), p(-0.006, -0.175), p(0.004, -0.24),
+    p(0.048, 0.025), p(0.056, -0.07), p(0.064, -0.145), p(0.07, -0.205),
+    p(0.102, 0.06), p(0.118, -0.02), p(0.132, -0.08), p(0.142, -0.13),
+  ]];
 }
 
 /**

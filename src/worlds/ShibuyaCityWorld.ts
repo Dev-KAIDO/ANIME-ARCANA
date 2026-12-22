@@ -315,21 +315,21 @@ export class ShibuyaCityWorld implements ArcanaWorld {
       map: asphalt.map,
       roughnessMap: asphalt.roughnessMap,
       bumpMap: asphalt.bumpMap,
-      bumpScale: 0.035,
-      roughness: 0.42,
-      metalness: 0.62,
-      envMapIntensity: 1.55,
+      bumpScale: 0.045,
+      roughness: 0.88,
+      metalness: 0.07,
+      envMapIntensity: 0.2,
     });
     const crossMat = new THREE.MeshStandardMaterial({
       map: crossAsphalt.map,
       roughnessMap: crossAsphalt.roughnessMap,
       bumpMap: crossAsphalt.bumpMap,
-      bumpScale: 0.035,
-      roughness: 0.38,
-      metalness: 0.66,
-      envMapIntensity: 1.6,
+      bumpScale: 0.045,
+      roughness: 0.84,
+      metalness: 0.08,
+      envMapIntensity: 0.22,
     });
-    const roadGeo = new THREE.PlaneGeometry(34, 150);
+    const roadGeo = new THREE.PlaneGeometry(66, 240);
     const road = new THREE.Mesh(roadGeo, roadMat);
     road.rotation.x = -Math.PI / 2;
     road.receiveShadow = true;
@@ -337,7 +337,7 @@ export class ShibuyaCityWorld implements ArcanaWorld {
     this.disposables.push(roadGeo, roadMat, crossMat);
 
     // Cross-avenue intersecting road (plain wet puddle asphalt so zero yellow line smear!)
-    const crossGeo = new THREE.PlaneGeometry(150, 22);
+    const crossGeo = new THREE.PlaneGeometry(190, 26);
     const cross = new THREE.Mesh(crossGeo, crossMat);
     cross.rotation.x = -Math.PI / 2;
     cross.position.y = 0.012;
@@ -348,17 +348,17 @@ export class ShibuyaCityWorld implements ArcanaWorld {
     // Subtle glowing neon puddle reflections sweeping along wet Shibuya asphalt
     const reflColors = [0xf472b6, 0x38e8ff, 0xfb923c];
     for (let i = 0; i < 3; i++) {
-      const rGeo = new THREE.PlaneGeometry(4.2, 26);
+      const rGeo = new THREE.PlaneGeometry(4.2, 28);
       const rMat = new THREE.MeshBasicMaterial({
         color: reflColors[i],
         transparent: true,
-        opacity: 0.065,
+        opacity: 0.055,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
       const rPlane = new THREE.Mesh(rGeo, rMat);
       rPlane.rotation.x = -Math.PI / 2;
-      rPlane.position.set(i === 0 ? -9.5 : i === 1 ? 9.5 : 0, 0.018, -14 + i * 8);
+      rPlane.position.set(i === 0 ? -11.5 : i === 1 ? 11.5 : 0, 0.018, -14 + i * 8);
       this.root.add(rPlane);
       this.disposables.push(rGeo, rMat);
     }
@@ -366,10 +366,10 @@ export class ShibuyaCityWorld implements ArcanaWorld {
     // Outer city base slab
     const baseMat = new THREE.MeshStandardMaterial({
       color: 0x161926,
-      roughness: 0.78,
-      metalness: 0.16,
+      roughness: 0.84,
+      metalness: 0.1,
     });
-    const baseGeo = new THREE.PlaneGeometry(240, 240);
+    const baseGeo = new THREE.PlaneGeometry(320, 320);
     const baseSlab = new THREE.Mesh(baseGeo, baseMat);
     baseSlab.rotation.x = -Math.PI / 2;
     baseSlab.position.y = -0.05;
@@ -377,24 +377,25 @@ export class ShibuyaCityWorld implements ArcanaWorld {
     this.root.add(baseSlab);
     this.disposables.push(baseGeo, baseMat);
 
-    // Shibuya Scramble Zebra Crosswalk Stripes
+    // Shibuya Scramble Zebra Crosswalk Stripes (soft matte off-white so zero glare)
     const stripeMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      roughness: 0.42,
-      metalness: 0.18,
+      color: 0xcbd5e1,
+      roughness: 0.72,
+      metalness: 0.06,
+      envMapIntensity: 0.25,
     });
-    const stripeGeo = new THREE.BoxGeometry(0.9, 0.02, 4.6);
-    const stripeMesh = new THREE.InstancedMesh(stripeGeo, stripeMat, 28);
+    const stripeGeo = new THREE.BoxGeometry(0.92, 0.02, 4.8);
+    const stripeMesh = new THREE.InstancedMesh(stripeGeo, stripeMat, 36);
     const dummy = new THREE.Object3D();
     let si = 0;
-    for (let i = -6; i <= 7; i++) {
+    for (let i = -8; i <= 9; i++) {
       dummy.position.set(i * 1.9, 0.02, -13);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       stripeMesh.setMatrixAt(si++, dummy.matrix);
     }
-    for (let i = -6; i <= 7; i++) {
+    for (let i = -8; i <= 9; i++) {
       dummy.position.set(i * 1.9, 0.02, 13);
       dummy.updateMatrix();
       stripeMesh.setMatrixAt(si++, dummy.matrix);
@@ -403,26 +404,65 @@ export class ShibuyaCityWorld implements ArcanaWorld {
     this.root.add(stripeMesh);
     this.disposables.push(stripeGeo, stripeMat);
 
-    // Elevated Concrete Sidewalk Curbs flanking the avenue
+    // Elevated Concrete Sidewalk Curbs + Tokyo steel pedestrian guardrails & bollards flanking the avenue
     const curbMat = new THREE.MeshStandardMaterial({
       color: 0x3b3f52,
-      roughness: 0.62,
-      metalness: 0.2,
+      roughness: 0.74,
+      metalness: 0.14,
     });
-    const curbGeo = new THREE.BoxGeometry(10, 0.34, 150);
+    const curbGeo = new THREE.BoxGeometry(18, 0.34, 210);
+    const guardMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.48,
+      metalness: 0.65,
+      envMapIntensity: 0.45,
+    });
+    const railBarGeo = new THREE.BoxGeometry(0.14, 0.1, 16);
+    const postGeo = new THREE.CylinderGeometry(0.06, 0.07, 1.05, 6);
+    const bollardMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.4,
+      roughness: 0.38,
+    });
+    const bollardGeo = new THREE.CylinderGeometry(0.13, 0.15, 0.92, 8);
     for (const side of [-1, 1]) {
       const curb = new THREE.Mesh(curbGeo, curbMat);
-      curb.position.set(side * 22, 0.17, 0);
+      curb.position.set(side * 28, 0.17, 0);
       curb.receiveShadow = true;
       this.root.add(curb);
-    }
-    this.disposables.push(curbGeo, curbMat);
 
-    // 3. Detailed Multi-Story Skyscrapers with Procedural Lit Window Facades
+      // Steel sidewalk guardrail segments along the north & south approaches
+      for (const rz of [-42, -26, 26, 42]) {
+        const topBar = new THREE.Mesh(railBarGeo, guardMat);
+        topBar.position.set(side * 19.3, 1.12, rz);
+        const midBar = new THREE.Mesh(railBarGeo, guardMat);
+        midBar.position.set(side * 19.3, 0.74, rz);
+        this.root.add(topBar, midBar);
+        for (const pz of [-6, -2, 2, 6]) {
+          const post = new THREE.Mesh(postGeo, guardMat);
+          post.position.set(side * 19.3, 0.68, rz + pz);
+          this.root.add(post);
+        }
+      }
+
+      // Crosswalk edge bollards with warm dusk safety bands
+      for (const bz of [-15.8, -10.2, 10.2, 15.8]) {
+        const bol = new THREE.Mesh(bollardGeo, guardMat);
+        bol.position.set(side * 19.2, 0.62, bz);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.16, 8), bollardMat);
+        cap.position.set(side * 19.2, 0.96, bz);
+        this.root.add(bol, cap);
+        this.disposables.push(cap.geometry);
+      }
+    }
+    this.disposables.push(curbGeo, curbMat, guardMat, railBarGeo, postGeo, bollardMat, bollardGeo);
+
+    // 3. Detailed Multi-Story Glass Curtain-Wall Skyscrapers (background canyon behind destructible front towers!)
     const facadeSets = [
-      createSkyscraperTextures('#181f33', '#fbbf68', '#67e8f9', '#0f1320', 1, maxAnisotropy),
-      createSkyscraperTextures('#211c33', '#ff9b85', '#93c5fd', '#131021', 2, maxAnisotropy),
-      createSkyscraperTextures('#182430', '#fde68a', '#7dd3fc', '#0d141d', 3, maxAnisotropy),
+      createSkyscraperTextures('#162338', '#fbbf68', '#67e8f9', '#0d1322', 1, maxAnisotropy),
+      createSkyscraperTextures('#1e2236', '#ff9b85', '#7dd3fc', '#10121f', 2, maxAnisotropy),
+      createSkyscraperTextures('#142736', '#fde68a', '#93c5fd', '#0c161f', 3, maxAnisotropy),
     ];
     const buildingMats = facadeSets.map((set) => {
       this.disposables.push(set.map, set.emissiveMap, set.roughnessMap);
@@ -430,10 +470,11 @@ export class ShibuyaCityWorld implements ArcanaWorld {
         map: set.map,
         emissiveMap: set.emissiveMap,
         emissive: new THREE.Color(0xffffff),
-        emissiveIntensity: 0.85,
+        emissiveIntensity: 0.72,
         roughnessMap: set.roughnessMap,
-        roughness: 0.55,
-        metalness: 0.45,
+        roughness: 0.42,
+        metalness: 0.56,
+        envMapIntensity: 0.42,
       });
       this.disposables.push(m);
       return m;
@@ -458,32 +499,32 @@ export class ShibuyaCityWorld implements ArcanaWorld {
       this.disposables.push(m);
       return m;
     });
-    const signGeo = new THREE.BoxGeometry(0.45, 7.2, 2.5);
-    const antennaGeo = new THREE.CylinderGeometry(0.08, 0.22, 8.5, 6);
-    const acGeo = new THREE.BoxGeometry(2.8, 1.4, 2.8);
+    const signGeo = new THREE.BoxGeometry(0.45, 7.6, 2.5);
+    const antennaGeo = new THREE.CylinderGeometry(0.08, 0.22, 9.5, 6);
+    const acGeo = new THREE.BoxGeometry(3.2, 1.5, 3.2);
     this.disposables.push(signGeo, antennaGeo, acGeo);
 
     const towerLayout: Array<[number, number, number, number, number, number]> = [
-      // [x, z, w, h, d, matIdx] — opens a dramatic twilight sunset canyon straight down the avenue!
-      [-31, -40, 14, 54, 18, 0],
-      [-30, -18, 13, 40, 16, 1],
-      [-32, 6, 15, 58, 18, 2],
-      [-31, 30, 14, 44, 17, 0],
-      [-32, 52, 16, 40, 18, 1],
-      [31, -40, 14, 58, 18, 2],
-      [30, -18, 13, 42, 16, 0],
-      [32, 6, 15, 50, 18, 1],
-      [31, 30, 14, 39, 17, 2],
-      [32, 52, 16, 46, 18, 0],
+      // Set back along ±44 so our grand destructible glass towers own the foreground boulevard!
+      [-45, -46, 16, 62, 20, 0],
+      [-44, -18, 15, 48, 18, 1],
+      [-46, 10, 17, 66, 20, 2],
+      [-45, 38, 16, 52, 19, 0],
+      [-46, 66, 18, 46, 20, 1],
+      [45, -46, 16, 66, 20, 2],
+      [44, -18, 15, 50, 18, 0],
+      [46, 10, 17, 58, 20, 1],
+      [45, 38, 16, 44, 19, 2],
+      [46, 66, 18, 54, 20, 0],
       // Staggered distant Shibuya skyline framing the glowing amber sunset horizon
-      [-23, -84, 15, 68, 16, 1],
-      [22, -88, 16, 76, 16, 0],
-      [-46, -72, 20, 62, 20, 2],
-      [46, -70, 20, 56, 20, 1],
-      [-10, -112, 14, 44, 14, 2],
-      [11, -118, 12, 36, 14, 1],
-      [-52, 18, 16, 54, 22, 0],
-      [52, 14, 16, 58, 22, 2],
+      [-28, -94, 17, 74, 18, 1],
+      [27, -98, 18, 82, 18, 0],
+      [-56, -78, 22, 68, 22, 2],
+      [56, -76, 22, 62, 22, 1],
+      [-12, -124, 16, 48, 16, 2],
+      [13, -130, 14, 40, 16, 1],
+      [-68, 18, 18, 60, 24, 0],
+      [68, 14, 18, 64, 24, 2],
     ];
 
     const billboardColors = [0xf472b6, 0x38e8ff, 0xfbbf24, 0xa855f7];
@@ -491,7 +532,7 @@ export class ShibuyaCityWorld implements ArcanaWorld {
       const geo = new THREE.BoxGeometry(w, h, d);
       const bldg = new THREE.Mesh(geo, buildingMats[mi]);
       bldg.position.set(x, h * 0.5, z);
-      bldg.castShadow = castShadow && Math.abs(z) < 55;
+      bldg.castShadow = castShadow && Math.abs(z) < 60;
       bldg.receiveShadow = true;
       this.root.add(bldg);
       this.disposables.push(geo);
@@ -509,11 +550,26 @@ export class ShibuyaCityWorld implements ArcanaWorld {
       if (idx % 2 === 0) {
         const ant = new THREE.Mesh(antennaGeo, roofMat);
         ant.position.set(x + (x < 0 ? 2 : -2), h + 7.2, z);
-        this.root.add(ant);
+        const beaconGeo = new THREE.SphereGeometry(0.28, 6, 6);
+        const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2a55 });
+        const beacon = new THREE.Mesh(beaconGeo, beaconMat);
+        beacon.position.set(x + (x < 0 ? 2 : -2), h + 11.4, z);
+        this.root.add(ant, beacon);
+        this.disposables.push(beaconGeo, beaconMat);
+      } else {
+        // Rooftop cylindrical water tower on trestle legs
+        const wtGeo = new THREE.CylinderGeometry(1.45, 1.45, 3.0, 10);
+        const wtCapGeo = new THREE.ConeGeometry(1.65, 1.1, 10);
+        const wtMesh = new THREE.Mesh(wtGeo, roofMat);
+        wtMesh.position.set(x - (x < 0 ? 2.2 : -2.2), h + 4.8, z + 2.5);
+        const wtCap = new THREE.Mesh(wtCapGeo, roofMat);
+        wtCap.position.set(x - (x < 0 ? 2.2 : -2.2), h + 6.85, z + 2.5);
+        this.root.add(wtMesh, wtCap);
+        this.disposables.push(wtGeo, wtCapGeo);
       }
 
       // Wall-runnable facade collider for skyscrapers bordering the playable avenue
-      if (Math.abs(x) < 38 && Math.abs(z) < 55) {
+      if (Math.abs(x) < 50 && Math.abs(z) < 60) {
         this.platforms.push({
           id: `tower_${idx}`,
           minX: x - w * 0.5,
@@ -527,7 +583,7 @@ export class ShibuyaCityWorld implements ArcanaWorld {
       }
 
       // Vertical glowing neon sign + layered awning, balcony ledges, fire escape rails
-      if (Math.abs(x) < 40 && Math.abs(z) < 50) {
+      if (Math.abs(x) < 52 && Math.abs(z) < 55) {
         const faceSign = x < 0 ? 1 : -1;
         const faceX = x + faceSign * (w * 0.5);
 
@@ -578,7 +634,7 @@ export class ShibuyaCityWorld implements ArcanaWorld {
     this.disposables.push(deckMat, railMat, trimCyanMat);
 
     // Elevated pedestrian sky-bridge spanning the avenue at z = -22, y = 5.4 (Double Jump / Dash up!)
-    const bridgeGeo = new THREE.BoxGeometry(42, 0.85, 5.2);
+    const bridgeGeo = new THREE.BoxGeometry(54, 0.85, 5.2);
     const bridge = new THREE.Mesh(bridgeGeo, deckMat);
     bridge.position.set(0, 5.0, -22);
     bridge.receiveShadow = true;
@@ -587,8 +643,8 @@ export class ShibuyaCityWorld implements ArcanaWorld {
     this.disposables.push(bridgeGeo);
     this.platforms.push({
       id: 'shibuya_overpass',
-      minX: -21,
-      maxX: 21,
+      minX: -27,
+      maxX: 27,
       minZ: -24.6,
       maxZ: -19.4,
       topY: 5.45,
@@ -596,8 +652,8 @@ export class ShibuyaCityWorld implements ArcanaWorld {
       wallRunnable: false,
     });
 
-    const railGeo = new THREE.BoxGeometry(42, 0.95, 0.18);
-    const stripGeo = new THREE.BoxGeometry(42, 0.16, 0.24);
+    const railGeo = new THREE.BoxGeometry(54, 0.95, 0.18);
+    const stripGeo = new THREE.BoxGeometry(54, 0.16, 0.24);
     for (const sz of [-2.5, 2.5]) {
       const rail = new THREE.Mesh(railGeo, railMat);
       rail.position.set(0, 5.88, -22 + sz);
@@ -672,15 +728,26 @@ export class ShibuyaCityWorld implements ArcanaWorld {
       this.disposables.push(wGeo);
     }
 
-    // Crossing Traffic Light Signal Gantry
-    const gantry = new THREE.Mesh(new THREE.BoxGeometry(24, 0.35, 0.35), poleMat);
+    // Crossing Traffic Light Signal Gantry with 3-lens signal housings
+    const gantry = new THREE.Mesh(new THREE.BoxGeometry(26, 0.36, 0.36), poleMat);
     gantry.position.set(0, 7.2, -16);
-    const redLens = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), redLightMat);
-    redLens.position.set(-4, 6.95, -15.75);
-    const redLens2 = redLens.clone();
-    redLens2.position.x = 4;
-    this.root.add(gantry, redLens, redLens2);
-    this.disposables.push(gantry.geometry, redLens.geometry);
+    const housingGeo = new THREE.BoxGeometry(1.45, 0.62, 0.45);
+    const lensGeo = new THREE.SphereGeometry(0.18, 8, 8);
+    const amberMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+    const greenMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+    for (const gx of [-4.2, 4.2]) {
+      const box = new THREE.Mesh(housingGeo, poleMat);
+      box.position.set(gx, 6.9, -15.72);
+      const rL = new THREE.Mesh(lensGeo, redLightMat);
+      rL.position.set(gx - 0.42, 6.9, -15.46);
+      const aL = new THREE.Mesh(lensGeo, amberMat);
+      aL.position.set(gx, 6.9, -15.46);
+      const gL = new THREE.Mesh(lensGeo, greenMat);
+      gL.position.set(gx + 0.42, 6.9, -15.46);
+      this.root.add(box, rL, aL, gL);
+    }
+    this.root.add(gantry);
+    this.disposables.push(gantry.geometry, housingGeo, lensGeo, amberMat, greenMat);
 
     // 5. Crisp Diagonal Twilight Rain Streaks (LineSegments)
     const rainCount = quality === 'low' ? 180 : 420;

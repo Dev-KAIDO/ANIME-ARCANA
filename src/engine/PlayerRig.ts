@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { HandLandmark, SpellId } from '../types/game';
 import { getSpellById } from '../spells/SpellRegistry';
+import { computeHandPoseTransform } from '../gestures/HandTracker';
 import type { LoadedModelRig } from './AssetLoader';
 
 function makeGlowSpriteTexture(): THREE.CanvasTexture {
@@ -26,12 +27,12 @@ function makeFabricTexture(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasT
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#181e2c';
+  ctx.fillStyle = '#151a28';
   ctx.fillRect(0, 0, size, size);
   for (let y = 0; y < size; y += 2) {
     for (let x = 0; x < size; x += 2) {
-      const weave = ((x + y) % 4 === 0) ? 10 : -8;
-      ctx.fillStyle = `rgb(${24 + weave}, ${30 + weave}, ${44 + weave})`;
+      const weave = (x + y) % 4 === 0 ? 11 : -7;
+      ctx.fillStyle = `rgb(${21 + weave}, ${26 + weave}, ${40 + weave})`;
       ctx.fillRect(x, y, 2, 2);
     }
   }
@@ -58,6 +59,42 @@ function makeFabricTexture(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasT
   return { map, bumpMap };
 }
 
+function makeWristRuneArcTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+  ctx.translate(size / 2, size / 2);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([28, 12, 8, 12]);
+  ctx.beginPath();
+  ctx.arc(0, 0, 108, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.setLineDash([]);
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, 92, 0, Math.PI * 2);
+  ctx.stroke();
+
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    ctx.save();
+    ctx.rotate(a);
+    ctx.beginPath();
+    ctx.moveTo(0, -94);
+    ctx.lineTo(0, -110);
+    ctx.stroke();
+    ctx.restore();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function createNaturalSkinTexture(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
   const size = 256;
   const c = document.createElement('canvas');
@@ -66,33 +103,44 @@ function createNaturalSkinTexture(): { map: THREE.CanvasTexture; bumpMap: THREE.
   const ctx = c.getContext('2d')!;
 
   const grad = ctx.createLinearGradient(0, 0, 0, size);
-  grad.addColorStop(0, '#eac0a6');
-  grad.addColorStop(0.45, '#dfa889');
-  grad.addColorStop(1, '#c88c6e');
+  grad.addColorStop(0, '#edd0bc');
+  grad.addColorStop(0.45, '#e2b296');
+  grad.addColorStop(1, '#cf9478');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle rosy warmth across knuckles and fingertips
-  for (let i = 0; i < 6; i++) {
-    const cx = 36 + i * 38;
-    const rg = ctx.createRadialGradient(cx, 64, 4, cx, 64, 42);
-    rg.addColorStop(0, 'rgba(218, 118, 102, 0.28)');
-    rg.addColorStop(1, 'rgba(218, 118, 102, 0)');
+  // Subtle rosy subsurface warmth over knuckles & dorsal arch
+  for (let i = 0; i < 5; i++) {
+    const cx = 38 + i * 44;
+    const rg = ctx.createRadialGradient(cx, 54, 4, cx, 54, 38);
+    rg.addColorStop(0, 'rgba(216, 114, 98, 0.28)');
+    rg.addColorStop(1, 'rgba(216, 114, 98, 0)');
     ctx.fillStyle = rg;
     ctx.fillRect(0, 0, size, size);
   }
 
-  // Soft natural crease shading / tendon variation
-  ctx.strokeStyle = 'rgba(138, 82, 62, 0.14)';
-  ctx.lineWidth = 3;
+  // Soft anatomical extensor tendons running toward knuckles
+  ctx.strokeStyle = 'rgba(246, 224, 208, 0.22)';
+  ctx.lineWidth = 4;
   for (let i = 0; i < 4; i++) {
     ctx.beginPath();
-    ctx.moveTo(46 + i * 48, 45);
-    ctx.quadraticCurveTo(54 + i * 48, 130, 48 + i * 48, 235);
+    ctx.moveTo(52 + i * 46, 36);
+    ctx.quadraticCurveTo(60 + i * 44, 130, 56 + i * 40, 232);
+    ctx.stroke();
+  }
+
+  // Subtle shadow creases between metacarpals
+  ctx.strokeStyle = 'rgba(130, 74, 54, 0.16)';
+  ctx.lineWidth = 2.5;
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.moveTo(74 + i * 46, 34);
+    ctx.quadraticCurveTo(80 + i * 44, 128, 76 + i * 40, 220);
     ctx.stroke();
   }
 
   const map = new THREE.CanvasTexture(c);
+  map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
 
   const bc = document.createElement('canvas');
@@ -101,7 +149,7 @@ function createNaturalSkinTexture(): { map: THREE.CanvasTexture; bumpMap: THREE.
   const bctx = bc.getContext('2d')!;
   bctx.fillStyle = '#808080';
   bctx.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 600; i++) {
+  for (let i = 0; i < 700; i++) {
     const x = Math.random() * 128;
     const y = Math.random() * 128;
     bctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
@@ -116,16 +164,16 @@ function makeSkinMat(): THREE.MeshPhysicalMaterial {
   return new THREE.MeshPhysicalMaterial({
     map: tex.map,
     bumpMap: tex.bumpMap,
-    bumpScale: 0.004,
-    color: 0xeac4ae,
-    roughness: 0.62,
+    bumpScale: 0.0035,
+    color: 0xeccbb6,
+    roughness: 0.58,
     metalness: 0.0,
-    envMapIntensity: 0.24,
-    sheen: 0.18,
-    sheenColor: new THREE.Color(0xe6987b),
-    sheenRoughness: 0.82,
-    clearcoat: 0.01,
-    clearcoatRoughness: 0.9,
+    envMapIntensity: 0.28,
+    sheen: 0.22,
+    sheenColor: new THREE.Color(0xe69578),
+    sheenRoughness: 0.78,
+    clearcoat: 0.02,
+    clearcoatRoughness: 0.88,
   });
 }
 
@@ -146,6 +194,7 @@ interface FingerRig {
   base: THREE.Group;
   mid: THREE.Group;
   tip: THREE.Group;
+  tipGlow: THREE.Sprite;
   curl: number;
   curlVel: number;
   spread: number;
@@ -153,7 +202,70 @@ interface FingerRig {
 
 interface HandRig {
   root: THREE.Group;
+  wristArc: THREE.Mesh;
   fingers: FingerRig[];
+}
+
+/**
+ * Builds a sleek, tapered anatomical palm silhouette via beveled ExtrudeGeometry
+ * (eliminating the puffy sphere palm completely) with normalized planar UVs.
+ */
+function createSculptedPalmGeometry(side: -1 | 1): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  // In shape XY space: X = across knuckles (-thumbside -> +pinkyside), Y = wrist (0) -> knuckles (+0.088)
+  const wThumb = -side * 0.042;
+  const wPinky = side * 0.039;
+  const kThumb = -side * 0.048;
+  const kIndex = -side * 0.035;
+  const kPinky = side * 0.040;
+
+  s.moveTo(wThumb * 0.64, -0.008);
+  // Subtle rounded wrist base
+  s.quadraticCurveTo(0, -0.015, wPinky * 0.66, -0.006);
+  // Tapered hypothenar pinky edge rising cleanly to pinky knuckle
+  s.bezierCurveTo(
+    wPinky * 0.98, 0.022,
+    kPinky * 1.04, 0.056,
+    kPinky * 0.96, 0.078,
+  );
+  // Sloping anatomical knuckle arc (pinky -> ring -> middle -> index)
+  s.quadraticCurveTo(side * 0.016, 0.095, kIndex * 0.35, 0.095);
+  s.quadraticCurveTo(kIndex * 0.92, 0.094, kIndex, 0.084);
+  // Smooth curved thumb-web notch descending to thenar pad
+  s.bezierCurveTo(
+    kThumb * 1.06, 0.058,
+    kThumb * 1.12, 0.028,
+    wThumb * 0.92, 0.012,
+  );
+  s.quadraticCurveTo(wThumb * 0.72, 0.0, wThumb * 0.64, -0.008);
+
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: 0.010,
+    bevelEnabled: true,
+    bevelThickness: 0.0068,
+    bevelSize: 0.0052,
+    bevelSegments: 5,
+    curveSegments: 16,
+  });
+
+  // Rotate flat so shape +Y runs forward (-Z) away from wrist, extrusion thickness sits along Y
+  geo.center();
+  geo.rotateX(-Math.PI / 2);
+  geo.translate(0, 0.002, -0.044);
+
+  // Normalize planar UVs across the sculpted palm so the natural skin texture maps cleanly
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  if (uv) {
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i);
+      const pz = pos.getZ(i);
+      uv.setXY(i, THREE.MathUtils.clamp((px + 0.056) / 0.112, 0, 1), THREE.MathUtils.clamp((pz + 0.10) / 0.115, 0, 1));
+    }
+    uv.needsUpdate = true;
+  }
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function buildSculptedHand(
@@ -161,94 +273,107 @@ function buildSculptedHand(
   skinMat: THREE.Material,
   nailMat: THREE.Material,
   sleeveMat: THREE.Material,
+  shirtCuffMat: THREE.Material,
   trimMat: THREE.Material,
   metalMat: THREE.Material,
+  wristArcMat: THREE.MeshBasicMaterial,
+  glowTex: THREE.Texture,
   disposables: Array<{ dispose: () => void }>,
 ): HandRig {
   const root = new THREE.Group();
 
-  // Tailored dark coat forearm sleeve tapering cleanly into a slim wrist
-  const sleeveGeo = new THREE.CylinderGeometry(0.036, 0.056, 0.44, 18);
+  // Tailored dark anime coat forearm sleeve entering naturally from the bottom corner
+  const sleeveGeo = new THREE.CylinderGeometry(0.036, 0.058, 0.46, 20);
   const sleeve = new THREE.Mesh(sleeveGeo, sleeveMat);
   sleeve.rotation.x = Math.PI * 0.47;
-  sleeve.scale.set(1.06, 1.0, 0.78);
-  sleeve.position.set(0, -0.026, 0.248);
+  sleeve.scale.set(1.06, 1.0, 0.72);
+  sleeve.position.set(0, -0.025, 0.258);
   root.add(sleeve);
 
-  // Sleek fitted coat cuff + hairline metallic edge (replaces thick floating bracelets)
-  const cuffGeo = new THREE.CylinderGeometry(0.0375, 0.039, 0.042, 18);
+  // Layered dark jacket cuff + crisp white inner shirt cuff trim
+  const cuffGeo = new THREE.CylinderGeometry(0.037, 0.039, 0.044, 20);
   const cuff = new THREE.Mesh(cuffGeo, sleeveMat);
   cuff.rotation.x = Math.PI * 0.48;
-  cuff.scale.set(1.08, 1.0, 0.76);
-  cuff.position.set(0, -0.004, 0.046);
+  cuff.scale.set(1.08, 1.0, 0.72);
+  cuff.position.set(0, -0.004, 0.050);
   root.add(cuff);
 
-  const claspGeo = new THREE.TorusGeometry(0.0385, 0.0018, 6, 24);
+  const shirtGeo = new THREE.CylinderGeometry(0.0335, 0.0345, 0.020, 18);
+  const shirt = new THREE.Mesh(shirtGeo, shirtCuffMat);
+  shirt.rotation.x = Math.PI * 0.48;
+  shirt.scale.set(1.08, 1.0, 0.68);
+  shirt.position.set(0, -0.002, 0.024);
+  root.add(shirt);
+
+  const claspGeo = new THREE.TorusGeometry(0.0378, 0.0017, 6, 26);
   const clasp = new THREE.Mesh(claspGeo, metalMat);
-  clasp.position.set(0, -0.003, 0.028);
-  clasp.scale.set(1.08, 0.76, 1.0);
+  clasp.position.set(0, -0.003, 0.032);
+  clasp.scale.set(1.08, 0.72, 1.0);
   root.add(clasp);
 
-  const runeBandGeo = new THREE.TorusGeometry(0.0395, 0.0014, 6, 24);
+  const runeBandGeo = new THREE.TorusGeometry(0.0392, 0.0015, 6, 26);
   const runeBand = new THREE.Mesh(runeBandGeo, trimMat);
-  runeBand.position.set(0, -0.004, 0.056);
-  runeBand.scale.set(1.08, 0.76, 1.0);
+  runeBand.position.set(0, -0.004, 0.058);
+  runeBand.scale.set(1.08, 0.72, 1.0);
   root.add(runeBand);
 
-  // Slim anatomically tapered wrist
-  const wristGeo = new THREE.CapsuleGeometry(0.026, 0.034, 8, 16);
+  // Delicate rotating magic rune arc orbiting the wrist during spell charge
+  const wristArcGeo = new THREE.PlaneGeometry(0.165, 0.165);
+  const wristArc = new THREE.Mesh(wristArcGeo, wristArcMat);
+  wristArc.position.set(0, -0.002, 0.038);
+  root.add(wristArc);
+
+  // Smooth tapered wrist tucked seamlessly inside the white shirt cuff
+  const wristGeo = new THREE.CylinderGeometry(0.024, 0.026, 0.052, 16);
   const wrist = new THREE.Mesh(wristGeo, skinMat);
-  wrist.rotation.x = Math.PI * 0.48;
-  wrist.scale.set(1.14, 1.0, 0.56);
-  wrist.position.set(0, -0.003, 0.015);
+  wrist.rotation.x = Math.PI * 0.49;
+  wrist.scale.set(1.16, 1.0, 0.56);
+  wrist.position.set(0, -0.002, 0.012);
   root.add(wrist);
 
-  // Slim sculpted palm (40% thinner depth — graceful silhouette, zero puffiness)
-  const palmCoreGeo = new THREE.SphereGeometry(0.056, 20, 16);
-  const palmCore = new THREE.Mesh(palmCoreGeo, skinMat);
-  palmCore.scale.set(0.8, 0.21, 1.12);
-  palmCore.position.set(0, 0.003, -0.038);
-  root.add(palmCore);
+  // Low-profile beveled ExtrudeGeometry anatomical palm (NO sphere!)
+  const palmGeo = createSculptedPalmGeometry(side);
+  const palm = new THREE.Mesh(palmGeo, skinMat);
+  palm.scale.set(0.88, 0.96, 1.0);
+  root.add(palm);
 
-  // Subtle metacarpal knuckle ridge
-  const archGeo = new THREE.CapsuleGeometry(0.0115, 0.056, 8, 14);
-  const arch = new THREE.Mesh(archGeo, skinMat);
-  arch.rotation.z = Math.PI / 2;
-  arch.scale.set(1.0, 0.85, 0.82);
-  arch.position.set(side * 0.003, 0.005, -0.088);
-  root.add(arch);
+  // Subtle dorsal extensor tendon ridges fanning toward each finger knuckle
+  const tendonGeo = new THREE.CapsuleGeometry(0.0032, 0.056, 4, 8);
+  const tendonOffsets = [-0.024, -0.007, 0.011, 0.027];
+  for (let i = 0; i < 4; i++) {
+    const tMesh = new THREE.Mesh(tendonGeo, skinMat);
+    tMesh.rotation.x = Math.PI / 2;
+    tMesh.rotation.z = side * (i - 1.4) * -0.07;
+    tMesh.scale.set(1.0, 1.0, 0.55);
+    tMesh.position.set(side * tendonOffsets[i], 0.0105, -0.052);
+    root.add(tMesh);
+  }
 
-  // Restrained thenar pad (thumb base)
-  const thenarGeo = new THREE.SphereGeometry(0.021, 14, 12);
+  // Sleek low-profile thenar thumb-base muscle blend (blended into palm edge, not bulbous)
+  const thenarGeo = new THREE.CapsuleGeometry(0.0105, 0.026, 6, 12);
   const thenar = new THREE.Mesh(thenarGeo, skinMat);
-  thenar.scale.set(0.84, 0.48, 1.32);
-  thenar.position.set(-side * 0.031, -0.003, -0.024);
+  thenar.rotation.set(Math.PI / 2, 0, side * 0.42);
+  thenar.scale.set(0.95, 1.0, 0.58);
+  thenar.position.set(-side * 0.032, -0.002, -0.025);
   root.add(thenar);
 
-  // Sleek hypothenar outer ridge
-  const hypoGeo = new THREE.SphereGeometry(0.016, 12, 10);
-  const hypo = new THREE.Mesh(hypoGeo, skinMat);
-  hypo.scale.set(0.68, 0.46, 1.5);
-  hypo.position.set(side * 0.034, -0.002, -0.04);
-  root.add(hypo);
-
   disposables.push(
-    sleeveGeo, cuffGeo, claspGeo, runeBandGeo,
-    wristGeo, palmCoreGeo, archGeo, thenarGeo, hypoGeo,
+    sleeveGeo, cuffGeo, shirtGeo, claspGeo, runeBandGeo,
+    wristArcGeo, wristGeo, palmGeo, tendonGeo, thenarGeo,
   );
 
-  // 5 slender fingers with realistic 1.0 : 0.72 : 0.55 phalanx ratios
+  // 5 well-proportioned fingers (1.0 : 0.72 : 0.55 phalanx ratios) matching palm width cleanly
   const specs = [
-    // Thumb (lower, naturally opposed outward)
-    { x: -side * 0.042, y: -0.005, z: -0.018, l1: 0.040, l2: 0.031, l3: 0.023, r: 0.0094, yaw: side * 0.68 },
-    // Index (1.0 : 0.72 : 0.55)
-    { x: -side * 0.029, y: 0.005, z: -0.089, l1: 0.048, l2: 0.035, l3: 0.026, r: 0.0080, yaw: side * 0.08 },
-    // Middle (1.0 : 0.72 : 0.55)
-    { x: -side * 0.008, y: 0.007, z: -0.095, l1: 0.054, l2: 0.039, l3: 0.030, r: 0.0083, yaw: 0.0 },
-    // Ring (1.0 : 0.72 : 0.55)
-    { x: side * 0.013, y: 0.005, z: -0.090, l1: 0.049, l2: 0.035, l3: 0.027, r: 0.0079, yaw: -side * 0.06 },
-    // Pinky (1.0 : 0.72 : 0.55)
-    { x: side * 0.032, y: 0.002, z: -0.079, l1: 0.038, l2: 0.027, l3: 0.021, r: 0.0068, yaw: -side * 0.13 },
+    // Thumb (lower, naturally opposed along the curved thumb-web notch)
+    { x: -side * 0.039, y: -0.004, z: -0.020, l1: 0.038, l2: 0.029, l3: 0.022, r: 0.0098, yaw: side * 0.62 },
+    // Index
+    { x: -side * 0.027, y: 0.004, z: -0.090, l1: 0.048, l2: 0.035, l3: 0.026, r: 0.0088, yaw: side * 0.05 },
+    // Middle
+    { x: -side * 0.008, y: 0.006, z: -0.095, l1: 0.054, l2: 0.039, l3: 0.030, r: 0.0091, yaw: 0.0 },
+    // Ring
+    { x: side * 0.011, y: 0.004, z: -0.090, l1: 0.049, l2: 0.035, l3: 0.027, r: 0.0086, yaw: -side * 0.04 },
+    // Pinky
+    { x: side * 0.028, y: 0.001, z: -0.080, l1: 0.038, l2: 0.027, l3: 0.021, r: 0.0076, yaw: -side * 0.09 },
   ];
 
   const fingers: FingerRig[] = specs.map((sp) => {
@@ -256,70 +381,82 @@ function buildSculptedHand(
     base.position.set(sp.x, sp.y, sp.z);
     base.rotation.y = sp.yaw;
 
-    const kn1Geo = new THREE.SphereGeometry(sp.r * 0.98, 12, 10);
+    const kn1Geo = new THREE.SphereGeometry(sp.r * 0.94, 12, 10);
     const kn1 = new THREE.Mesh(kn1Geo, skinMat);
-    kn1.scale.set(0.95, 0.88, 1.05);
+    kn1.scale.set(0.94, 0.80, 1.02);
     base.add(kn1);
 
-    // Tapered proximal phalanx (wider at knuckle, slimmer at PIP joint)
-    const s1Geo = new THREE.CylinderGeometry(sp.r * 0.82, sp.r * 0.96, sp.l1, 14);
+    const s1Geo = new THREE.CylinderGeometry(sp.r * 0.80, sp.r * 0.94, sp.l1, 14);
     const s1 = new THREE.Mesh(s1Geo, skinMat);
     s1.rotation.x = -Math.PI / 2;
-    s1.scale.set(0.95, 1.0, 0.86);
+    s1.scale.set(0.94, 1.0, 0.82);
     s1.position.z = -sp.l1 * 0.5;
     base.add(s1);
 
     const mid = new THREE.Group();
     mid.position.z = -sp.l1;
 
-    const kn2Geo = new THREE.SphereGeometry(sp.r * 0.84, 10, 10);
+    const kn2Geo = new THREE.SphereGeometry(sp.r * 0.81, 10, 10);
     const kn2 = new THREE.Mesh(kn2Geo, skinMat);
-    kn2.scale.set(0.94, 0.86, 1.0);
+    kn2.scale.set(0.93, 0.80, 1.0);
     mid.add(kn2);
 
-    // Tapered middle phalanx
-    const s2Geo = new THREE.CylinderGeometry(sp.r * 0.72, sp.r * 0.83, sp.l2, 14);
+    const s2Geo = new THREE.CylinderGeometry(sp.r * 0.70, sp.r * 0.81, sp.l2, 14);
     const s2 = new THREE.Mesh(s2Geo, skinMat);
     s2.rotation.x = -Math.PI / 2;
-    s2.scale.set(0.94, 1.0, 0.86);
+    s2.scale.set(0.93, 1.0, 0.82);
     s2.position.z = -sp.l2 * 0.5;
     mid.add(s2);
 
     const tip = new THREE.Group();
     tip.position.z = -sp.l2;
 
-    const kn3Geo = new THREE.SphereGeometry(sp.r * 0.72, 10, 8);
+    const kn3Geo = new THREE.SphereGeometry(sp.r * 0.70, 10, 8);
     tip.add(new THREE.Mesh(kn3Geo, skinMat));
 
-    // Tapered distal phalanx + soft rounded fingertip pad
-    const s3Geo = new THREE.CylinderGeometry(sp.r * 0.52, sp.r * 0.72, sp.l3, 12);
+    const s3Geo = new THREE.CylinderGeometry(sp.r * 0.52, sp.r * 0.70, sp.l3, 12);
     const s3 = new THREE.Mesh(s3Geo, skinMat);
     s3.rotation.x = -Math.PI / 2;
-    s3.scale.set(0.92, 1.0, 0.82);
+    s3.scale.set(0.92, 1.0, 0.78);
     s3.position.z = -sp.l3 * 0.5;
     tip.add(s3);
 
     const padGeo = new THREE.SphereGeometry(sp.r * 0.54, 10, 8);
     const pad = new THREE.Mesh(padGeo, skinMat);
-    pad.scale.set(0.92, 0.78, 1.12);
+    pad.scale.set(0.92, 0.74, 1.16);
     pad.position.z = -sp.l3;
     tip.add(pad);
 
-    const nailGeo = new THREE.SphereGeometry(sp.r * 0.44, 8, 8);
+    // Sleek almond-shaped fingernail seated on the dorsal tip
+    const nailGeo = new THREE.SphereGeometry(sp.r * 0.44, 10, 8);
     const nail = new THREE.Mesh(nailGeo, nailMat);
-    nail.scale.set(0.84, 0.24, 1.4);
-    nail.position.set(0, sp.r * 0.48, -sp.l3 * 0.84);
+    nail.scale.set(0.84, 0.22, 1.48);
+    nail.position.set(0, sp.r * 0.44, -sp.l3 * 0.82);
     tip.add(nail);
+
+    // Subtle fingertip spell-charge spark sprite (clamped low so bloom never clips)
+    const tipGlowMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const tipGlow = new THREE.Sprite(tipGlowMat);
+    tipGlow.position.set(0, 0, -sp.l3 - 0.008);
+    tipGlow.scale.setScalar(0.042);
+    tip.add(tipGlow);
 
     mid.add(tip);
     base.add(mid);
     root.add(base);
-    disposables.push(kn1Geo, s1Geo, kn2Geo, s2Geo, kn3Geo, s3Geo, padGeo, nailGeo);
+    disposables.push(kn1Geo, s1Geo, kn2Geo, s2Geo, kn3Geo, s3Geo, padGeo, nailGeo, tipGlowMat);
 
-    return { base, mid, tip, curl: 0.2, curlVel: 0, spread: 0 };
+    return { base, mid, tip, tipGlow, curl: 0.2, curlVel: 0, spread: 0 };
   });
 
-  return { root, fingers };
+  return { root, wristArc, fingers };
 }
 
 function getTargetFingerCurls(spellId: SpellId): [number, number, number, number, number] {
@@ -341,8 +478,9 @@ function getTargetFingerCurls(spellId: SpellId): [number, number, number, number
 
 /**
  * Manages:
- * 1) Sculpted anatomical PBR 3D First-Person hands with spring-interpolated 12 hand-sign poses
- *    (plus live MediaPipe finger-curl tracking when webcam is active).
+ * 1) Sculpted beveled-ExtrudeGeometry anatomical PBR 3D First-Person hands with spring-interpolated
+ *    12 hand-sign poses, fingertip charge sparks, orbiting wrist rune arcs, AND live 1:1 MediaPipe
+ *    wrist/palm/finger mirroring (plus hot-swap support for real rigged `/models/fps_hands.glb`).
  * 2) Sleek, properly proportioned dark-cloaked 3rd-person fighter with articulated limbs & flowing cloth panels.
  */
 export class PlayerRig {
@@ -356,35 +494,53 @@ export class PlayerRig {
   private readonly handEnergyRing: THREE.Mesh;
   private readonly auraLight: THREE.PointLight;
   private readonly handRimLight: THREE.DirectionalLight;
+  private readonly wristArcMat: THREE.MeshBasicMaterial;
 
   private readonly capePanels: THREE.Mesh[] = [];
   private readonly ribbons: THREE.Mesh[] = [];
+  private readonly scarfTails: THREE.Mesh[] = [];
+  private readonly scarfTrailMats: THREE.MeshBasicMaterial[] = [];
+  private readonly tpBody: THREE.Group;
+  private readonly tpTorso: THREE.Group;
+  private readonly tpHead: THREE.Group;
   private readonly leftArm: THREE.Group;
+  private readonly leftElbow: THREE.Group;
   private readonly rightArm: THREE.Group;
+  private readonly rightElbow: THREE.Group;
   private readonly leftLeg: THREE.Group;
+  private readonly leftKnee: THREE.Group;
   private readonly rightLeg: THREE.Group;
+  private readonly rightKnee: THREE.Group;
   private readonly tpAuraRing: THREE.Mesh;
   private readonly trimMat: THREE.MeshStandardMaterial;
   private glbHands: LoadedModelRig | null = null;
   private glbFighter: LoadedModelRig | null = null;
+  private poseBlend = 0;
   private readonly fallbackTpParts: THREE.Object3D[] = [];
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
   constructor(castShadow: boolean) {
     const fabricTex = makeFabricTexture();
     const skinMat = makeSkinMat();
-    const nailMat = new THREE.MeshStandardMaterial({
-      color: 0xeacdc0,
-      roughness: 0.32,
-      metalness: 0.04,
+    const nailMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf1d6cb,
+      roughness: 0.24,
+      metalness: 0.02,
+      clearcoat: 0.55,
+      clearcoatRoughness: 0.22,
     });
     const sleeveMat = new THREE.MeshStandardMaterial({
       map: fabricTex.map,
       bumpMap: fabricTex.bumpMap,
       bumpScale: 0.015,
-      color: 0x20263a,
-      roughness: 0.82,
-      metalness: 0.08,
+      color: 0x1c2234,
+      roughness: 0.84,
+      metalness: 0.06,
+    });
+    const shirtCuffMat = new THREE.MeshStandardMaterial({
+      color: 0xe6e8f0,
+      roughness: 0.72,
+      metalness: 0.02,
     });
     const cloakMat = new THREE.MeshStandardMaterial({
       map: fabricTex.map,
@@ -396,8 +552,8 @@ export class PlayerRig {
     });
     const armorMetalMat = new THREE.MeshStandardMaterial({
       color: 0x94a3b8,
-      roughness: 0.32,
-      metalness: 0.82,
+      roughness: 0.30,
+      metalness: 0.84,
     });
     const leatherMat = new THREE.MeshStandardMaterial({
       color: 0x3b2820,
@@ -417,26 +573,40 @@ export class PlayerRig {
       metalness: 0.28,
     });
     const glowTex = makeGlowSpriteTexture();
+    const wristArcTex = makeWristRuneArcTexture();
+    this.wristArcMat = new THREE.MeshBasicMaterial({
+      map: wristArcTex,
+      color: 0x67e8f9,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
 
     this.disposables.push(
       fabricTex.map, fabricTex.bumpMap, skinMat, nailMat,
-      sleeveMat, cloakMat, armorMetalMat, leatherMat,
-      this.trimMat, bootMat, glowTex,
+      sleeveMat, shirtCuffMat, cloakMat, armorMetalMat, leatherMat,
+      this.trimMat, bootMat, glowTex, wristArcTex, this.wristArcMat,
     );
 
     // Subtle cool anime rim light dedicated to sculpted hand readability
-    this.handRimLight = new THREE.DirectionalLight(0xa5d8ff, 0.55);
+    this.handRimLight = new THREE.DirectionalLight(0xa5d8ff, 0.58);
     this.handRimLight.position.set(-1.5, 2.0, -1.2);
     this.fpHandsGroup.add(this.handRimLight);
 
     // 1) First-Person Sculpted Realistic Hands
-    this.leftHand = buildSculptedHand(-1, skinMat, nailMat, sleeveMat, this.trimMat, armorMetalMat, this.disposables);
-    this.rightHand = buildSculptedHand(1, skinMat, nailMat, sleeveMat, this.trimMat, armorMetalMat, this.disposables);
+    this.leftHand = buildSculptedHand(
+      -1, skinMat, nailMat, sleeveMat, shirtCuffMat, this.trimMat, armorMetalMat, this.wristArcMat, glowTex, this.disposables,
+    );
+    this.rightHand = buildSculptedHand(
+      1, skinMat, nailMat, sleeveMat, shirtCuffMat, this.trimMat, armorMetalMat, this.wristArcMat, glowTex, this.disposables,
+    );
     this.fpHandsGroup.add(this.leftHand.root, this.rightHand.root);
     this.leftHand.root.position.set(-0.34, -0.34, -0.58);
     this.rightHand.root.position.set(0.24, -0.22, -0.52);
 
-    // Restrained non-blinding energy core orb + soft halo (tuned to avoid white bloom clipping)
+    // Restrained non-blinding energy core orb + soft halo
     const orbGeo = new THREE.SphereGeometry(0.062, 18, 18);
     const orbMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -471,162 +641,336 @@ export class PlayerRig {
     this.handEnergyRing = new THREE.Mesh(hRingGeo, hRingMat);
     this.fpHandsGroup.add(this.handEnergyRing);
 
-    // Subtle forward-offset hand point light (kept ahead of lens to prevent overexposure)
-    this.auraLight = new THREE.PointLight(0x38bdf8, 0, 7);
+    // Forward-offset clamped hand spell-charge light
+    this.auraLight = new THREE.PointLight(0x38bdf8, 0, 6.5);
     this.auraLight.position.set(0.16, -0.1, -0.96);
     this.fpHandsGroup.add(this.auraLight);
     this.disposables.push(orbGeo, orbMat, haloMat, hRingGeo, hRingMat);
 
-    // 2) Third-Person Sleek Cloaked Fighter (no primitive cones or heavy black outlines)
-    const pelvisGeo = new THREE.CylinderGeometry(0.16, 0.14, 0.18, 12);
+    // 2) Third-Person Sleek Articulated Anime Fighter (2-segment elbows/knees, layered hair, coat tails & scarf!)
+    const hairMat = new THREE.MeshStandardMaterial({
+      color: 0x10131e,
+      roughness: 0.56,
+      metalness: 0.22,
+    });
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
+    const scarfMat = new THREE.MeshStandardMaterial({
+      color: 0x8b1d35,
+      roughness: 0.85,
+      metalness: 0.05,
+      side: THREE.DoubleSide,
+    });
+    this.disposables.push(hairMat, eyeMat, scarfMat);
+
+    this.tpBody = new THREE.Group();
+    this.tpBody.position.y = 0.92;
+    this.tpCharacterGroup.add(this.tpBody);
+
+    // Sculpted waist/hip pelvis
+    const pelvisGeo = new THREE.CylinderGeometry(0.145, 0.132, 0.18, 14);
     const pelvis = new THREE.Mesh(pelvisGeo, bootMat);
-    pelvis.position.y = 0.88;
-    this.tpCharacterGroup.add(pelvis);
+    pelvis.scale.set(1.12, 1.0, 0.78);
+    pelvis.position.y = 0;
+    this.tpBody.add(pelvis);
 
-    const torsoGeo = new THREE.CapsuleGeometry(0.18, 0.34, 8, 16);
-    const torso = new THREE.Mesh(torsoGeo, cloakMat);
-    torso.scale.set(1.16, 1.0, 0.72);
-    torso.position.y = 1.2;
-    torso.castShadow = castShadow;
-    this.tpCharacterGroup.add(torso);
-
-    // Structured shoulder pauldrons
-    const pauldronGeo = new THREE.SphereGeometry(0.125, 14, 12);
-    for (const sx of [-1, 1]) {
-      const p = new THREE.Mesh(pauldronGeo, sleeveMat);
-      p.scale.set(1.2, 0.78, 1.05);
-      p.position.set(sx * 0.25, 1.4, 0);
-      p.castShadow = castShadow;
-      this.tpCharacterGroup.add(p);
-
-      const trim = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.012, 8, 18), armorMetalMat);
-      trim.position.set(sx * 0.25, 1.38, 0);
-      trim.rotation.set(Math.PI / 2, sx * 0.35, 0);
-      this.tpCharacterGroup.add(trim);
-    }
-
-    // Back glowing rune crest
-    const sigil = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), this.trimMat);
-    sigil.scale.set(0.9, 1.5, 0.26);
-    sigil.position.set(0, 1.28, 0.155);
-    this.tpCharacterGroup.add(sigil);
-
-    // Fitted leather waist belt + buckle + pouch
-    const beltGeo = new THREE.TorusGeometry(0.195, 0.026, 8, 20);
+    const beltGeo = new THREE.TorusGeometry(0.168, 0.022, 8, 22);
     const belt = new THREE.Mesh(beltGeo, leatherMat);
     belt.rotation.x = Math.PI / 2;
-    belt.position.y = 0.96;
-    belt.scale.set(1.06, 0.84, 1);
-    this.tpCharacterGroup.add(belt);
+    belt.position.y = 0.08;
+    belt.scale.set(1.06, 0.82, 1);
+    this.tpBody.add(belt);
 
-    const pouch = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.06, 6, 10), leatherMat);
-    pouch.position.set(0.22, 0.9, 0.05);
-    this.tpCharacterGroup.add(pouch);
+    const buckleGeo = new THREE.BoxGeometry(0.068, 0.044, 0.025);
+    const buckle = new THREE.Mesh(buckleGeo, armorMetalMat);
+    buckle.position.set(0, 0.08, -0.14);
+    this.tpBody.add(buckle);
 
-    // Head, neck & sculpted tailored dark cowl/hood
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.078, 0.14, 12), skinMat);
-    neck.position.y = 1.49;
-    this.tpCharacterGroup.add(neck);
+    const pouchGeo = new THREE.CapsuleGeometry(0.038, 0.05, 6, 10);
+    const pouch = new THREE.Mesh(pouchGeo, leatherMat);
+    pouch.position.set(0.18, 0.02, 0.04);
+    this.tpBody.add(pouch);
 
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.135, 18, 16), skinMat);
-    head.scale.set(0.92, 1.06, 0.96);
-    head.position.y = 1.65;
-    this.tpCharacterGroup.add(head);
+    // Waist-hinged athletic tapered torso
+    this.tpTorso = new THREE.Group();
+    this.tpTorso.position.y = 0.09;
+    this.tpBody.add(this.tpTorso);
 
-    const cowl = new THREE.Mesh(
-      new THREE.SphereGeometry(0.175, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.7),
-      cloakMat,
-    );
-    cowl.scale.set(1.02, 1.08, 1.12);
-    cowl.rotation.x = 0.24;
-    cowl.position.set(0, 1.66, 0.025);
-    cowl.castShadow = castShadow;
-    this.tpCharacterGroup.add(cowl);
+    // Tapered athletic chest + ribcage silhouette (broader shoulders -> narrow waist)
+    const waistGeo = new THREE.CylinderGeometry(0.175, 0.132, 0.28, 14);
+    const waist = new THREE.Mesh(waistGeo, cloakMat);
+    waist.scale.set(1.06, 1.0, 0.68);
+    waist.position.y = 0.14;
+    waist.castShadow = castShadow;
+    this.tpTorso.add(waist);
 
-    // Articulated arms
-    const buildArm = (sx: -1 | 1): THREE.Group => {
+    const chestGeo = new THREE.CylinderGeometry(0.225, 0.175, 0.30, 14);
+    const chest = new THREE.Mesh(chestGeo, cloakMat);
+    chest.scale.set(1.08, 1.0, 0.7);
+    chest.position.y = 0.40;
+    chest.castShadow = castShadow;
+    this.tpTorso.add(chest);
+
+    // Structured high anime collar wrapping neck + glowing lapel trim
+    const collarGeo = new THREE.CylinderGeometry(0.135, 0.125, 0.14, 14, 1, true, Math.PI * 0.22, Math.PI * 1.56);
+    const collarMat = new THREE.MeshStandardMaterial({
+      color: 0x1e2438,
+      roughness: 0.72,
+      metalness: 0.12,
+      side: THREE.DoubleSide,
+    });
+    const collar = new THREE.Mesh(collarGeo, collarMat);
+    collar.position.set(0, 0.56, 0.01);
+    this.tpTorso.add(collar);
+
+    const lapelGeo = new THREE.BoxGeometry(0.026, 0.36, 0.024);
+    for (const sx of [-1, 1]) {
+      const lapel = new THREE.Mesh(lapelGeo, this.trimMat);
+      lapel.position.set(sx * 0.08, 0.38, -0.145);
+      lapel.rotation.z = sx * -0.18;
+      this.tpTorso.add(lapel);
+    }
+
+    // Subtle metallic spine crest with thin glowing core
+    const sigilGeo = new THREE.OctahedronGeometry(0.042, 0);
+    const sigil = new THREE.Mesh(sigilGeo, this.trimMat);
+    sigil.scale.set(0.68, 1.55, 0.22);
+    sigil.position.set(0, 0.36, 0.152);
+    this.tpTorso.add(sigil);
+
+    // Diagonal combat harness sash
+    const sashGeo = new THREE.TorusGeometry(0.205, 0.018, 6, 20);
+    const sash = new THREE.Mesh(sashGeo, leatherMat);
+    sash.position.set(0, 0.30, 0);
+    sash.rotation.set(0.18, 0.2, 0.72);
+    sash.scale.set(1.04, 1.18, 0.72);
+    this.tpTorso.add(sash);
+
+    // Tailored athletic shoulder pauldrons angled gently down
+    const pauldronGeo = new THREE.SphereGeometry(0.095, 14, 12);
+    const pauldronTrimGeo = new THREE.TorusGeometry(0.082, 0.009, 8, 18);
+    for (const sx of [-1, 1]) {
+      const p = new THREE.Mesh(pauldronGeo, sleeveMat);
+      p.scale.set(1.02, 0.68, 0.94);
+      p.position.set(sx * 0.228, 0.485, 0);
+      p.rotation.z = sx * -0.22;
+      p.castShadow = castShadow;
+      this.tpTorso.add(p);
+
+      const trim = new THREE.Mesh(pauldronTrimGeo, armorMetalMat);
+      trim.position.set(sx * 0.232, 0.46, 0);
+      trim.rotation.set(Math.PI / 2, sx * 0.38, 0);
+      this.tpTorso.add(trim);
+    }
+
+    // Crimped crimson neck scarf + twin flowing scarf tails!
+    const scarfRingGeo = new THREE.TorusGeometry(0.112, 0.036, 8, 18);
+    const scarfRing = new THREE.Mesh(scarfRingGeo, scarfMat);
+    scarfRing.rotation.x = Math.PI / 2;
+    scarfRing.position.set(0, 0.545, 0);
+    this.tpTorso.add(scarfRing);
+
+    const scarfTailGeo = new THREE.PlaneGeometry(0.072, 0.82, 2, 4);
+    scarfTailGeo.translate(0, -0.41, 0);
+    const trailGeo = new THREE.PlaneGeometry(0.056, 0.92, 1, 2);
+    trailGeo.translate(0, -0.84, 0.01);
+    for (const sx of [-1, 1]) {
+      const tail = new THREE.Mesh(scarfTailGeo, scarfMat);
+      tail.position.set(sx * 0.048, 0.535, 0.145);
+      tail.rotation.z = sx * 0.14;
+      const trailMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const trail = new THREE.Mesh(trailGeo, trailMat);
+      tail.add(trail);
+      this.scarfTrailMats.push(trailMat);
+      this.disposables.push(trailMat);
+      this.tpTorso.add(tail);
+      this.scarfTails.push(tail);
+    }
+    this.disposables.push(trailGeo);
+
+    // Articulated Head + neck + sculpted jawline + layered swept anime hair + glowing eyes!
+    this.tpHead = new THREE.Group();
+    this.tpHead.position.y = 0.58;
+    this.tpTorso.add(this.tpHead);
+
+    const neckGeo = new THREE.CylinderGeometry(0.056, 0.068, 0.12, 12);
+    const neck = new THREE.Mesh(neckGeo, skinMat);
+    neck.position.y = 0.03;
+    this.tpHead.add(neck);
+
+    const headGeo = new THREE.SphereGeometry(0.118, 18, 16);
+    const head = new THREE.Mesh(headGeo, skinMat);
+    head.scale.set(0.88, 1.06, 0.94);
+    head.position.y = 0.165;
+    head.castShadow = castShadow;
+    this.tpHead.add(head);
+
+    // Subtle glowing anime eyes facing -Z (forward direction of character!)
+    const eyeGeo = new THREE.BoxGeometry(0.032, 0.015, 0.012);
+    for (const sx of [-1, 1]) {
+      const eye = new THREE.Mesh(eyeGeo, eyeMat);
+      eye.position.set(sx * 0.042, 0.165, -0.106);
+      eye.rotation.z = sx * 0.12;
+      this.tpHead.add(eye);
+    }
+
+    // Layered swept anime hair silhouette (crown cap + sweeping back & side spikes!)
+    const hairCapGeo = new THREE.SphereGeometry(0.132, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.65);
+    const hairCap = new THREE.Mesh(hairCapGeo, hairMat);
+    hairCap.scale.set(0.96, 1.06, 1.05);
+    hairCap.rotation.x = 0.28;
+    hairCap.position.set(0, 0.185, 0.018);
+    hairCap.castShadow = castShadow;
+    this.tpHead.add(hairCap);
+
+    const spikeGeo = new THREE.ConeGeometry(0.052, 0.19, 6);
+    const spikeConfigs: Array<[number, number, number, number, number, number, number]> = [
+      [0, 0.255, 0.08, -0.95, 0, 0, 1.1],
+      [-0.075, 0.235, 0.075, -0.82, 0, 0.48, 0.96],
+      [0.075, 0.235, 0.075, -0.82, 0, -0.48, 0.96],
+      [-0.095, 0.19, 0.03, -0.35, 0, 0.92, 0.84],
+      [0.095, 0.19, 0.03, -0.35, 0, -0.92, 0.84],
+      [0, 0.19, 0.12, -1.45, 0, 0, 1.15],
+      [-0.04, 0.245, -0.095, 0.95, 0, 0.25, 0.72], // swept front bangs
+      [0.045, 0.24, -0.095, 0.92, 0, -0.28, 0.68],
+    ];
+    for (const [sx, sy, sz, rx, ry, rz, sc] of spikeConfigs) {
+      const sp = new THREE.Mesh(spikeGeo, hairMat);
+      sp.position.set(sx, sy, sz);
+      sp.rotation.set(rx, ry, rz);
+      sp.scale.setScalar(sc);
+      this.tpHead.add(sp);
+    }
+
+    // 2-Segment Articulated Arms (shoulder -> upper arm -> elbow hinge -> forearm + bracer + hand!)
+    const buildArticulatedArm = (sx: -1 | 1): { arm: THREE.Group; elbow: THREE.Group } => {
       const arm = new THREE.Group();
-      arm.position.set(sx * 0.27, 1.38, 0);
-      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.24, 6, 12), sleeveMat);
-      upper.position.y = -0.15;
+      arm.position.set(sx * 0.26, 0.47, 0);
+      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.21, 6, 12), sleeveMat);
+      upper.position.y = -0.13;
       upper.castShadow = castShadow;
       arm.add(upper);
-      const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.22, 6, 12), sleeveMat);
-      forearm.position.set(0, -0.39, -0.05);
-      forearm.rotation.x = 0.34;
-      arm.add(forearm);
-      const bracer = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.05, 0.14, 12), armorMetalMat);
-      bracer.position.set(0, -0.4, -0.055);
-      bracer.rotation.x = 0.34;
-      arm.add(bracer);
-      const fist = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 10), skinMat);
-      fist.position.set(0, -0.52, -0.1);
-      arm.add(fist);
-      return arm;
-    };
-    this.leftArm = buildArm(-1);
-    this.rightArm = buildArm(1);
-    this.tpCharacterGroup.add(this.leftArm, this.rightArm);
 
-    // Articulated legs & armored boots
-    const buildLeg = (sx: -1 | 1): THREE.Group => {
+      const elbow = new THREE.Group();
+      elbow.position.set(0, -0.265, 0);
+      const eJoint = new THREE.Mesh(new THREE.SphereGeometry(0.046, 10, 8), sleeveMat);
+      elbow.add(eJoint);
+
+      const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.043, 0.20, 6, 12), sleeveMat);
+      forearm.position.set(0, -0.125, 0);
+      forearm.castShadow = castShadow;
+      elbow.add(forearm);
+
+      const bracer = new THREE.Mesh(new THREE.CylinderGeometry(0.049, 0.044, 0.135, 12), armorMetalMat);
+      bracer.position.set(0, -0.145, 0);
+      elbow.add(bracer);
+
+      const fist = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), skinMat);
+      fist.scale.set(0.88, 1.15, 0.78);
+      fist.position.set(0, -0.26, 0);
+      elbow.add(fist);
+
+      arm.add(elbow);
+      return { arm, elbow };
+    };
+    const lArm = buildArticulatedArm(-1);
+    const rArm = buildArticulatedArm(1);
+    this.leftArm = lArm.arm;
+    this.leftElbow = lArm.elbow;
+    this.rightArm = rArm.arm;
+    this.rightElbow = rArm.elbow;
+    this.tpTorso.add(this.leftArm, this.rightArm);
+
+    // 2-Segment Articulated Legs (hip -> thigh -> knee hinge + armor guard -> shin -> sculpted boot!)
+    const buildArticulatedLeg = (sx: -1 | 1): { leg: THREE.Group; knee: THREE.Group } => {
       const leg = new THREE.Group();
-      leg.position.set(sx * 0.11, 0.84, 0);
-      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.3, 6, 12), cloakMat);
-      thigh.position.y = -0.2;
+      leg.position.set(sx * 0.105, -0.05, 0);
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.30, 6, 12), cloakMat);
+      thigh.position.y = -0.20;
       thigh.castShadow = castShadow;
       leg.add(thigh);
-      const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.32, 6, 12), bootMat);
-      shin.position.y = -0.56;
-      shin.castShadow = castShadow;
-      leg.add(shin);
-      const boot = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.11, 6, 10), bootMat);
-      boot.rotation.x = Math.PI / 2;
-      boot.position.set(0, -0.78, -0.05);
-      leg.add(boot);
-      return leg;
-    };
-    this.leftLeg = buildLeg(-1);
-    this.rightLeg = buildLeg(1);
-    this.tpCharacterGroup.add(this.leftLeg, this.rightLeg);
 
-    // Sleek layered tapered cloth coat panels flowing behind fighter
-    const panelGeo = new THREE.PlaneGeometry(0.24, 0.88, 2, 4);
-    panelGeo.translate(0, -0.44, 0);
+      const knee = new THREE.Group();
+      knee.position.set(0, -0.40, 0);
+      const kGuard = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.11, 0.09), armorMetalMat);
+      kGuard.position.set(0, 0, -0.025);
+      knee.add(kGuard);
+
+      const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.30, 6, 12), bootMat);
+      shin.position.y = -0.20;
+      shin.castShadow = castShadow;
+      knee.add(shin);
+
+      const bootCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.058, 0.055, 10), armorMetalMat);
+      bootCuff.position.y = -0.09;
+      knee.add(bootCuff);
+
+      const boot = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.125, 6, 10), bootMat);
+      boot.rotation.x = Math.PI / 2;
+      boot.scale.set(0.95, 1.0, 0.82);
+      boot.position.set(0, -0.40, -0.055);
+      knee.add(boot);
+
+      leg.add(knee);
+      return { leg, knee };
+    };
+    const lLeg = buildArticulatedLeg(-1);
+    const rLeg = buildArticulatedLeg(1);
+    this.leftLeg = lLeg.leg;
+    this.leftKnee = lLeg.knee;
+    this.rightLeg = rLeg.leg;
+    this.rightKnee = rLeg.knee;
+    this.tpBody.add(this.leftLeg, this.rightLeg);
+
+    // 5 tapered flowing anime coat tails fanning organically behind the waist
+    const panelShape = new THREE.Shape();
+    panelShape.moveTo(-0.085, 0);
+    panelShape.lineTo(0.085, 0);
+    panelShape.lineTo(0.135, -0.78);
+    panelShape.lineTo(0.02, -0.86);
+    panelShape.lineTo(-0.12, -0.74);
+    panelShape.closePath();
+    const panelGeo = new THREE.ShapeGeometry(panelShape, 4);
     const panelMat = new THREE.MeshStandardMaterial({
       map: fabricTex.map,
       bumpMap: fabricTex.bumpMap,
-      color: 0x2a2244,
+      color: 0x241e3c,
       roughness: 0.78,
       metalness: 0.12,
       side: THREE.DoubleSide,
     });
-    for (let i = -1; i <= 1; i++) {
+    for (let i = -2; i <= 2; i++) {
       const panel = new THREE.Mesh(panelGeo, panelMat);
-      panel.position.set(i * 0.13, 1.0, 0.155);
-      panel.rotation.x = 0.22;
-      this.tpCharacterGroup.add(panel);
+      const angle = i * 0.28;
+      panel.position.set(Math.sin(angle) * 0.18, 0.06, Math.cos(angle) * 0.145);
+      panel.rotation.y = angle;
+      panel.rotation.x = -0.22;
+      this.tpBody.add(panel);
       this.capePanels.push(panel);
     }
 
-    // Twin sleek flowing energy ribbons
-    const ribbonGeo = new THREE.PlaneGeometry(0.055, 0.82, 1, 3);
-    ribbonGeo.translate(0, -0.41, 0);
+    const ribbonGeo = new THREE.PlaneGeometry(0.016, 0.68, 1, 3);
+    ribbonGeo.translate(0, -0.34, 0);
     for (const side of [-1, 1]) {
-      const ribbon = new THREE.Mesh(ribbonGeo, this.trimMat);
-      ribbon.position.set(side * 0.22, 1.38, 0.16);
-      ribbon.rotation.z = side * -0.15;
-      this.tpCharacterGroup.add(ribbon);
+      const ribbon = new THREE.Mesh(ribbonGeo, scarfMat);
+      ribbon.position.set(side * 0.145, 0.45, 0.16);
+      ribbon.rotation.z = side * 0.06;
+      this.tpTorso.add(ribbon);
       this.ribbons.push(ribbon);
     }
 
-    // Ground energy sigil ring
     const ringGeo = new THREE.RingGeometry(0.7, 0.84, 42);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.34,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -636,18 +980,15 @@ export class PlayerRig {
     this.tpCharacterGroup.add(this.tpAuraRing);
 
     this.disposables.push(
-      pelvisGeo, torsoGeo, pauldronGeo, beltGeo, panelGeo, panelMat, ribbonGeo, ringGeo, ringMat,
+      pelvisGeo, beltGeo, buckleGeo, pouchGeo, waistGeo, chestGeo, collarGeo, collarMat,
+      lapelGeo, sigilGeo, sashGeo, pauldronGeo, pauldronTrimGeo, scarfRingGeo, scarfTailGeo,
+      neckGeo, headGeo, eyeGeo, hairCapGeo, spikeGeo, panelGeo, panelMat, ribbonGeo, ringGeo, ringMat,
     );
-    // Keep reference to fallback TP body children so player_fighter.glb can swap them cleanly
     for (const child of this.tpCharacterGroup.children) {
       if (child !== this.tpAuraRing) this.fallbackTpParts.push(child);
     }
   }
 
-  /**
-   * Swaps in a real rigged `/models/fps_hands.glb` model once loaded by AssetLoader.
-   * Procedural finger bone overrides still mirror all 12 anime signs & live MediaPipe landmarks.
-   */
   public attachGlbHands(rig: LoadedModelRig): void {
     if (this.glbHands) {
       this.fpHandsGroup.remove(this.glbHands.scene);
@@ -659,9 +1000,6 @@ export class PlayerRig {
     this.fpHandsGroup.add(rig.scene);
   }
 
-  /**
-   * Swaps in a real rigged `/models/player_fighter.glb` model for 3rd-person view.
-   */
   public attachGlbFighter(rig: LoadedModelRig): void {
     if (this.glbFighter) {
       this.tpCharacterGroup.remove(this.glbFighter.scene);
@@ -681,55 +1019,79 @@ export class PlayerRig {
     bobAmount: number,
     isWallRunning: boolean,
     liveHands?: HandLandmark[][] | null,
+    isHandPosing = true,
+    stormWind = 0,
+    skyRiseAmount = 0,
   ): void {
     const spell = getSpellById(spellId);
     const damp = 1 - Math.exp(-12 * dt);
 
-    // Subtle rim light color shifts with active spell for grounded cinematic cohesion
+    const hasLive = Boolean(liveHands && liveHands.length > 0 && liveHands[0].length >= 21);
+    const targetPoseBlend = isHandPosing || chargeProgress > 0.04 || isCasting || hasLive ? 1 : 0;
+    this.poseBlend = THREE.MathUtils.lerp(this.poseBlend, targetPoseBlend, 1 - Math.exp(-(targetPoseBlend > this.poseBlend ? 10 : 3.2) * dt));
+    const pb = this.poseBlend;
+
+    // Subtle rim light color shifts with active spell
     this.handRimLight.color.setHex(spell.accentHex).lerp(new THREE.Color(0xc8e4ff), 0.55);
 
     this.trimMat.emissive.setHex(spell.accentHex);
-    this.trimMat.emissiveIntensity = 0.72 + chargeProgress * 1.1 + (isCasting ? 0.85 : 0);
+    this.trimMat.emissiveIntensity = 0.25 + pb * 0.45 + chargeProgress * 1.1 + (isCasting ? 0.85 : 0);
+
+    // Delicate wrist rune arc rests gently when idle and blooms during seal/charge/cast
+    this.wristArcMat.color.setHex(spell.accentHex);
+    const wristArcOpacity = Math.min(0.72, pb * 0.24 + chargeProgress * 0.65 + (isCasting ? 0.45 : 0));
+    this.wristArcMat.opacity = wristArcOpacity;
+    this.rightHand.wristArc.rotation.z = elapsed * (1.2 + pb * 1.2);
+    this.leftHand.wristArc.rotation.z = -elapsed * (1.2 + pb * 1.2);
+    this.rightHand.wristArc.scale.setScalar(0.84 + chargeProgress * 0.28);
+    this.leftHand.wristArc.scale.setScalar(0.84 + chargeProgress * 0.28);
 
     // Restrained non-clipping orb/halo levels
     const orbMat = this.handCoreOrb.material as THREE.MeshBasicMaterial;
     orbMat.color.setHex(spell.accentHex);
-    const coreVis = Math.min(1, chargeProgress * 0.95 + (isCasting ? 0.5 : 0.14));
-    orbMat.opacity = coreVis * 0.52;
-    this.handCoreOrb.scale.setScalar(0.55 + chargeProgress * 0.75 + (isCasting ? 0.25 : 0));
+    const coreVis = Math.min(1, chargeProgress * 0.95 + (isCasting ? 0.5 : pb * 0.14));
+    orbMat.opacity = coreVis * 0.48;
+    this.handCoreOrb.scale.setScalar(0.45 + chargeProgress * 0.72 + (isCasting ? 0.22 : 0));
 
     const haloMat = this.handCoreHalo.material as THREE.SpriteMaterial;
     haloMat.color.setHex(spell.accentHex);
-    haloMat.opacity = coreVis * 0.34;
-    this.handCoreHalo.scale.setScalar(0.28 + chargeProgress * 0.42 + (isCasting ? 0.22 : 0));
+    haloMat.opacity = coreVis * 0.30;
+    this.handCoreHalo.scale.setScalar(0.28 + chargeProgress * 0.40 + (isCasting ? 0.20 : 0));
 
     const hRingMat = this.handEnergyRing.material as THREE.MeshBasicMaterial;
     hRingMat.color.setHex(spell.secondaryHex);
-    const ringVis = chargeProgress * 0.55 + (isCasting ? 0.35 : 0.0);
-    hRingMat.opacity = Math.min(0.55, ringVis);
+    const ringVis = chargeProgress * 0.52 + (isCasting ? 0.32 : 0.0);
+    hRingMat.opacity = Math.min(0.52, ringVis);
     this.handEnergyRing.visible = ringVis > 0.02;
     this.handEnergyRing.rotation.z = elapsed * 2.6;
     this.handEnergyRing.rotation.x = Math.sin(elapsed * 2.0) * 0.45;
     this.handEnergyRing.scale.setScalar(0.52 + chargeProgress * 0.55);
 
     this.auraLight.color.setHex(spell.accentHex);
-    this.auraLight.intensity = coreVis * 1.85;
+    this.auraLight.intensity = Math.min(1.65, coreVis * 1.65);
 
     const swayX = Math.sin(elapsed * 1.9) * 0.006 + Math.cos(bobAmount * 0.9) * 0.008;
     const swayY = Math.cos(elapsed * 1.9) * 0.008 + Math.abs(Math.sin(bobAmount * 0.9)) * 0.011;
     const castRaise = chargeProgress * 0.11 + (isCasting ? 0.08 : 0);
     const thrustZ = isCasting ? -0.12 : -chargeProgress * 0.04;
 
+    const livePrimary = liveHands && liveHands.length > 0 && liveHands[0].length >= 21 ? liveHands[0] : null;
+    const liveSecondary = liveHands && liveHands.length > 1 && liveHands[1].length >= 21 ? liveHands[1] : null;
+    const livePoseR = livePrimary ? computeHandPoseTransform(livePrimary) : null;
+    const livePoseL = liveSecondary ? computeHandPoseTransform(liveSecondary) : null;
+
     const isTwoHanded =
-      spellId === 'azure_wave' ||
-      spellId === 'shadow_hounds' ||
-      spellId === 'spirit_bomb' ||
-      spellId === 'shadow_clones';
+      pb > 0.15 &&
+      (spellId === 'azure_wave' ||
+        spellId === 'shadow_hounds' ||
+        spellId === 'spirit_bomb' ||
+        spellId === 'shadow_clones' ||
+        Boolean(liveSecondary));
     this.leftHand.root.visible = !this.glbHands && isTwoHanded;
     this.rightHand.root.visible = !this.glbHands;
 
     let lx = -0.32; let ly = -0.32; let lz = -0.56;
-    let rx = 0.25; let ry = -0.22; let rz = -0.49;
+    let rx = 0.27; let ry = -0.26; let rz = -0.52;
 
     if (isTwoHanded) {
       lx = -0.14 - (1 - chargeProgress) * 0.055;
@@ -738,10 +1100,26 @@ export class PlayerRig {
       rx = 0.14 + (1 - chargeProgress) * 0.055;
       ry = ly;
       rz = -0.56 + thrustZ;
-    } else if (spellId === 'kon_fox' || spellId === 'crimson_domain') {
-      rx = 0.24; ry = -0.21 + castRaise * 0.42; rz = -0.47 + thrustZ;
     } else {
-      rx = 0.25; ry = -0.22 + castRaise * 0.38; rz = -0.51 + thrustZ;
+      const targetRx = spellId === 'kon_fox' || spellId === 'crimson_domain' ? 0.24 : 0.25;
+      const targetRy = (spellId === 'kon_fox' || spellId === 'crimson_domain' ? -0.21 : -0.22) + castRaise * 0.4;
+      const targetRz = (spellId === 'kon_fox' || spellId === 'crimson_domain' ? -0.47 : -0.51) + thrustZ;
+      // Blend calmly between natural relaxed resting hand corner and raised casting stance
+      rx = THREE.MathUtils.lerp(0.27, targetRx, pb);
+      ry = THREE.MathUtils.lerp(-0.265 + Math.sin(elapsed * 1.4) * 0.008, targetRy, pb);
+      rz = THREE.MathUtils.lerp(-0.525, targetRz, pb);
+    }
+
+    // 1:1 live webcam wrist position mirroring (when camera hand tracking is active)
+    if (livePoseR) {
+      rx += livePoseR.offsetX;
+      ry += livePoseR.offsetY;
+      rz += livePoseR.offsetZ;
+    }
+    if (livePoseL) {
+      lx += livePoseL.offsetX * 0.85;
+      ly += livePoseL.offsetY;
+      lz += livePoseL.offsetZ;
     }
 
     this.leftHand.root.position.x = THREE.MathUtils.lerp(this.leftHand.root.position.x, lx + swayX, damp);
@@ -752,41 +1130,68 @@ export class PlayerRig {
     this.rightHand.root.position.y = THREE.MathUtils.lerp(this.rightHand.root.position.y, ry + swayY, damp);
     this.rightHand.root.position.z = THREE.MathUtils.lerp(this.rightHand.root.position.z, rz, damp);
 
-    // Natural elevated 3/4 lower-right FPS framing showing all 5 slender fingers cleanly
+    // Blend smoothly between natural relaxed resting wrist orientation and spell seal pose
+    const sealRx = spellId === 'kon_fox' || spellId === 'crimson_domain' ? 0.78
+      : spellId === 'spiral_wind' ? -0.12
+        : spellId === 'aegis_armor' ? 0.56
+          : 0.48;
+    const sealRy = isTwoHanded ? -0.42 : -0.52;
+    const sealRz = spellId === 'azure_wave' ? 0.88 : spellId === 'void_purple' ? 0.34 : 0.22;
+    const idleRx = 0.16 + Math.sin(elapsed * 1.25) * 0.03 + Math.min(0.12, horizSpeed * 0.008);
+    const idleRy = -0.42 + Math.cos(elapsed * 0.95) * 0.035;
+    const idleRz = 0.08 + Math.sin(elapsed * 1.55) * 0.025;
+    const baseRx = THREE.MathUtils.lerp(idleRx, sealRx, pb);
+    const baseRy = THREE.MathUtils.lerp(idleRy, sealRy, pb);
+    const baseRz = THREE.MathUtils.lerp(idleRz, sealRz, pb);
+
     this.rightHand.root.rotation.x = THREE.MathUtils.lerp(
       this.rightHand.root.rotation.x,
-      spellId === 'kon_fox' || spellId === 'crimson_domain' ? 0.78
-        : spellId === 'spiral_wind' ? -0.12
-          : spellId === 'aegis_armor' ? 0.56
-            : 0.48,
+      baseRx + (livePoseR ? livePoseR.pitch * 0.65 : 0),
       damp,
     );
     this.rightHand.root.rotation.y = THREE.MathUtils.lerp(
       this.rightHand.root.rotation.y,
-      isTwoHanded ? -0.42 : -0.52,
+      baseRy + (livePoseR ? livePoseR.yaw * 0.75 : 0),
       damp,
     );
     this.rightHand.root.rotation.z = THREE.MathUtils.lerp(
       this.rightHand.root.rotation.z,
-      spellId === 'azure_wave' ? 0.88 : spellId === 'void_purple' ? 0.34 : 0.22,
+      baseRz + (livePoseR ? livePoseR.roll * 0.8 : 0),
       damp,
     );
-    this.leftHand.root.rotation.x = THREE.MathUtils.lerp(this.leftHand.root.rotation.x, 0.44, damp);
-    this.leftHand.root.rotation.y = THREE.MathUtils.lerp(this.leftHand.root.rotation.y, 0.38, damp);
+    this.leftHand.root.rotation.x = THREE.MathUtils.lerp(
+      this.leftHand.root.rotation.x,
+      0.44 + (livePoseL ? livePoseL.pitch * 0.65 : 0),
+      damp,
+    );
+    this.leftHand.root.rotation.y = THREE.MathUtils.lerp(
+      this.leftHand.root.rotation.y,
+      0.38 + (livePoseL ? livePoseL.yaw * 0.75 : 0),
+      damp,
+    );
     this.leftHand.root.rotation.z = THREE.MathUtils.lerp(
       this.leftHand.root.rotation.z,
-      spellId === 'azure_wave' ? -0.92 : -0.18,
+      (spellId === 'azure_wave' ? -0.92 : -0.18) + (livePoseL ? livePoseL.roll * 0.8 : 0),
       damp,
     );
 
-    // Spring-damped anatomical finger poses (or live MediaPipe curls when webcam is active!)
-    const targetCurls = getTargetFingerCurls(spellId);
-    const livePrimary = liveHands && liveHands.length > 0 && liveHands[0].length >= 21 ? liveHands[0] : null;
-    const liveSecondary = liveHands && liveHands.length > 1 && liveHands[1].length >= 21 ? liveHands[1] : null;
+    // Spring-damped anatomical finger curls: smoothly blend natural resting hand -> active spell seal
+    const sealCurls = getTargetFingerCurls(spellId);
+    const relaxedCurls: [number, number, number, number, number] = [0.36, 0.32, 0.42, 0.52, 0.6];
+    const targetCurls: [number, number, number, number, number] = [
+      THREE.MathUtils.lerp(relaxedCurls[0] + Math.sin(elapsed * 1.5) * 0.03, sealCurls[0], pb),
+      THREE.MathUtils.lerp(relaxedCurls[1] + Math.sin(elapsed * 1.3 + 0.4) * 0.03, sealCurls[1], pb),
+      THREE.MathUtils.lerp(relaxedCurls[2] + Math.sin(elapsed * 1.3 + 0.9) * 0.035, sealCurls[2], pb),
+      THREE.MathUtils.lerp(relaxedCurls[3] + Math.sin(elapsed * 1.3 + 1.4) * 0.035, sealCurls[3], pb),
+      THREE.MathUtils.lerp(relaxedCurls[4] + Math.sin(elapsed * 1.3 + 1.9) * 0.04, sealCurls[4], pb),
+    ];
+    const dashGlow = horizSpeed > 11 ? Math.min(0.45, (horizSpeed - 11) * 0.04) : 0;
+    const tipGlowOpacity = Math.min(0.65, chargeProgress * 0.52 + (isCasting ? 0.34 : pb * 0.12) + dashGlow);
 
     const springFingerHand = (hand: HandRig, lm: HandLandmark[] | null) => {
-      const stiffness = 190;
-      const damping = 22;
+      // Fluid organic human spring wave: index leads gracefully, pinky trails softly
+      const fingerStiff = [122, 162, 148, 134, 118];
+      const fingerDamp = [18.5, 20.5, 19.5, 18.5, 17.5];
       for (let i = 0; i < 5; i++) {
         let goal = targetCurls[i];
         if (lm) {
@@ -797,16 +1202,19 @@ export class PlayerRig {
           else goal = computeFingerCurlFromLandmarks(lm, 17, 18, 20);
         }
         const f = hand.fingers[i];
-        const force = (goal - f.curl) * stiffness - f.curlVel * damping;
+        const force = (goal - f.curl) * fingerStiff[i] - f.curlVel * fingerDamp[i];
         f.curlVel += force * Math.min(dt, 0.04);
         f.curl = THREE.MathUtils.clamp(f.curl + f.curlVel * Math.min(dt, 0.04), -0.1, 1.55);
 
+        const tgMat = f.tipGlow.material as THREE.SpriteMaterial;
+        tgMat.color.setHex(spell.accentHex);
+        tgMat.opacity = f.curl < 0.55 ? tipGlowOpacity : tipGlowOpacity * 0.35;
+
         if (i === 0) {
-          // Thumb articulates smoothly inward across palm rather than bending straight back
-          f.base.rotation.x = -f.curl * 0.22;
-          f.mid.rotation.x = -f.curl * 0.28;
-          f.tip.rotation.x = -f.curl * 0.24;
-          const thumbSpread = -0.35 * f.curl;
+          f.base.rotation.x = -f.curl * (0.14 + pb * 0.08);
+          f.mid.rotation.x = -f.curl * (0.18 + pb * 0.1);
+          f.tip.rotation.x = -f.curl * (0.16 + pb * 0.08);
+          const thumbSpread = THREE.MathUtils.lerp(0.18, -0.35 * f.curl, pb);
           f.spread = THREE.MathUtils.lerp(f.spread, thumbSpread, damp);
           f.base.rotation.z = f.spread;
         } else {
@@ -815,10 +1223,14 @@ export class PlayerRig {
           f.tip.rotation.x = -f.curl * 0.52;
 
           let targetSpread = 0;
-          if (spellId === 'crimson_domain' && i === 1) targetSpread = -0.22;
-          else if (spellId === 'crimson_domain' && i === 2) targetSpread = 0.2;
-          else if (spellId === 'kon_fox' && i === 4) targetSpread = -0.18;
-          else if (spellId === 'lightning_blade') targetSpread = (i - 2) * 0.1;
+          if (pb > 0.2) {
+            if (spellId === 'crimson_domain' && i === 1) targetSpread = -0.22 * pb;
+            else if (spellId === 'crimson_domain' && i === 2) targetSpread = 0.2 * pb;
+            else if (spellId === 'kon_fox' && i === 4) targetSpread = -0.18 * pb;
+            else if (spellId === 'lightning_blade') targetSpread = (i - 2) * 0.1 * pb;
+          } else {
+            targetSpread = (i - 2.3) * 0.035;
+          }
           f.spread = THREE.MathUtils.lerp(f.spread, targetSpread, damp);
           f.base.rotation.z = f.spread;
         }
@@ -828,11 +1240,21 @@ export class PlayerRig {
     springFingerHand(this.rightHand, livePrimary);
     if (isTwoHanded) springFingerHand(this.leftHand, liveSecondary ?? livePrimary);
 
-    // Drive GLB hands AnimationMixer + bone overrides when a real fps_hands.glb is attached
+    // Drive GLB hands AnimationMixer + wrist/finger bone overrides when fps_hands.glb is loaded
     if (this.glbHands) {
       this.glbHands.update(dt);
       if (this.glbHands.bones.hasAnyBone) {
-        const applyBones = (side: 'left' | 'right', lm: HandLandmark[] | null) => {
+        const applyBones = (
+          side: 'left' | 'right',
+          lm: HandLandmark[] | null,
+          pose: ReturnType<typeof computeHandPoseTransform> | null,
+        ) => {
+          const wristBone = this.glbHands!.bones.wrists[side];
+          if (wristBone && pose) {
+            wristBone.rotation.x = THREE.MathUtils.lerp(wristBone.rotation.x, pose.pitch * 0.65, damp);
+            wristBone.rotation.y = THREE.MathUtils.lerp(wristBone.rotation.y, pose.yaw * 0.75, damp);
+            wristBone.rotation.z = THREE.MathUtils.lerp(wristBone.rotation.z, pose.roll * 0.8, damp);
+          }
           const chains = this.glbHands!.bones[side];
           for (let i = 0; i < 5; i++) {
             const chain = chains[i];
@@ -849,8 +1271,8 @@ export class PlayerRig {
             if (chain.distal) chain.distal.rotation.x = THREE.MathUtils.lerp(chain.distal.rotation.x, goal * 0.52, damp);
           }
         };
-        applyBones('right', livePrimary);
-        if (isTwoHanded) applyBones('left', liveSecondary ?? livePrimary);
+        applyBones('right', livePrimary, livePoseR);
+        if (isTwoHanded) applyBones('left', liveSecondary ?? livePrimary, livePoseL ?? livePoseR);
       }
     }
 
@@ -878,22 +1300,73 @@ export class PlayerRig {
     this.handCoreHalo.position.copy(this.handCoreOrb.position);
     this.handEnergyRing.position.copy(this.handCoreOrb.position);
 
-    // Third-person stride, arm cast raise & cloth physics
-    const moveFactor = Math.min(1, horizSpeed / 7.5);
-    const stride = Math.sin(bobAmount * 1.45) * 0.55 * moveFactor;
-    this.leftLeg.rotation.x = stride;
-    this.rightLeg.rotation.x = -stride;
-    this.leftArm.rotation.x = -stride * 0.55 - chargeProgress * 0.65;
-    this.rightArm.rotation.x = stride * 0.45 - chargeProgress * 1.15 - (isCasting ? 0.35 : 0);
+    // Third-person realistic articulated locomotion + heroic sky-rise levitation pose!
+    const lift = Math.max(0, Math.min(1, skyRiseAmount));
+    const moveFactor = Math.min(1, horizSpeed / 9.5) * (1 - lift * 0.85);
+    const dashLean = horizSpeed > 16 ? Math.min(0.32, (horizSpeed - 16) * 0.025) : 0;
+    const cycle = bobAmount * 1.48;
+    const stride = Math.sin(cycle) * 0.62 * moveFactor;
+    const breathe = Math.sin(elapsed * 2.1) * 0.015;
+    const floatBob = Math.sin(elapsed * 4.2) * 0.06 * lift;
 
-    const flow = Math.min(0.82, 0.18 + horizSpeed * 0.045);
+    // Grounded hip bounce + athletic breathing + airborne levitation arc
+    this.tpBody.position.y = 0.92 + Math.abs(Math.cos(cycle)) * 0.055 * moveFactor + breathe * (1 - moveFactor) + floatBob;
+    this.tpTorso.rotation.x = THREE.MathUtils.lerp(
+      this.tpTorso.rotation.x,
+      -0.14 * moveFactor - dashLean - (isCasting ? 0.1 : 0) + lift * 0.18,
+      damp,
+    );
+    this.tpTorso.rotation.y = THREE.MathUtils.lerp(
+      this.tpTorso.rotation.y,
+      Math.sin(cycle) * 0.09 * moveFactor + (chargeProgress * 0.24) + (isCasting ? 0.28 : 0) * (1 - lift * 0.5),
+      damp,
+    );
+    // Head counter-balances torso lean so fighter keeps eyes locked on target/sky
+    this.tpHead.rotation.x = -this.tpTorso.rotation.x * 0.68 + lift * 0.12 + Math.sin(elapsed * 1.6) * 0.025;
+    this.tpHead.rotation.y = -this.tpTorso.rotation.y * 0.45;
+
+    // Articulated 2-segment legs (graceful tucked/swept aerial stance during sky-rise!)
+    this.leftLeg.rotation.x = stride + lift * 0.18;
+    this.rightLeg.rotation.x = -stride + lift * 0.36;
+    this.leftKnee.rotation.x = Math.max(0.06, -Math.sin(cycle - 0.55) * 0.72 * moveFactor) + 0.08 * (1 - moveFactor) + lift * 0.45;
+    this.rightKnee.rotation.x = Math.max(0.06, Math.sin(cycle - 0.55) * 0.72 * moveFactor) + 0.08 * (1 - moveFactor) + lift * 0.24;
+
+    // Articulated 2-segment arms (raised skyward to cup Spirit Bomb or unleash Domain during levitation!)
+    const castRaiseArm = chargeProgress * 1.05 + (isCasting ? 0.45 : 0);
+    const skyRaiseBoth = spellId === 'spirit_bomb' ? 2.75 * lift : 1.75 * lift;
+    const skySpreadZ = spellId === 'spirit_bomb' ? 0.36 * lift : 0.62 * lift;
+    this.leftArm.rotation.x = -stride * 0.68 - chargeProgress * 0.48 - skyRaiseBoth + (1 - moveFactor) * Math.sin(elapsed * 1.7) * 0.03;
+    this.leftArm.rotation.z = -0.09 - moveFactor * 0.06 - skySpreadZ;
+    this.leftElbow.rotation.x = -0.34 - Math.max(0, -stride) * 0.58 - chargeProgress * 0.35 + lift * 0.22;
+
+    this.rightArm.rotation.x = stride * 0.58 - castRaiseArm - skyRaiseBoth - (1 - moveFactor) * Math.sin(elapsed * 1.7) * 0.03;
+    this.rightArm.rotation.z = 0.09 + moveFactor * 0.06 + skySpreadZ;
+    this.rightElbow.rotation.x = -0.34 - Math.max(0, stride) * 0.55 + (isCasting ? 0.25 : -chargeProgress * 0.22) + lift * 0.22;
+
+    // Layered coat tail & scarf wind physics (negative X rotation sweeps -Y hanging cloth backward along +Z!)
+    const gust = Math.max(0, Math.min(1, stormWind + lift * 0.55));
+    const flow = Math.min(1.18, 0.14 + horizSpeed * 0.044 + gust * 0.42 + lift * 0.28);
+    const flutter = gust * 0.22;
     for (let i = 0; i < this.capePanels.length; i++) {
-      this.capePanels[i].rotation.x = flow + Math.sin(elapsed * 5.0 + i * 1.2) * (0.05 + horizSpeed * 0.012);
+      this.capePanels[i].rotation.x = -flow + Math.sin(elapsed * (5.2 + gust * 6.0) + i * 1.15) * (0.06 + horizSpeed * 0.012 + flutter);
+    }
+    const trailTargetOpacity = Math.min(
+      0.78,
+      (horizSpeed > 8 ? (horizSpeed - 8) * 0.048 : 0) + (isCasting ? 0.24 : 0) + gust * 0.16 + lift * 0.35,
+    );
+    for (let i = 0; i < this.scarfTails.length; i++) {
+      const side = i === 0 ? -1 : 1;
+      this.scarfTails[i].rotation.x = -Math.min(1.25, flow * 1.18) + Math.sin(elapsed * (6.4 + gust * 7.5) + i * 1.6) * (0.1 + horizSpeed * 0.014 + flutter * 0.9);
+      this.scarfTails[i].rotation.z = side * (0.14 + Math.cos(elapsed * (3.8 + gust * 4.5) + i) * (0.09 + flutter * 0.45));
+      if (this.scarfTrailMats[i]) {
+        this.scarfTrailMats[i].color.setHex(spell.accentHex);
+        this.scarfTrailMats[i].opacity = THREE.MathUtils.lerp(this.scarfTrailMats[i].opacity, trailTargetOpacity, damp);
+      }
     }
     for (let i = 0; i < this.ribbons.length; i++) {
       const side = i === 0 ? -1 : 1;
-      this.ribbons[i].rotation.x = flow * 1.25 + Math.cos(elapsed * 5.6 + i) * 0.14;
-      this.ribbons[i].rotation.z = side * -(0.18 + Math.sin(elapsed * 3.4 + i) * 0.08);
+      this.ribbons[i].rotation.x = -Math.min(1.15, flow * 1.08) + Math.cos(elapsed * (5.6 + gust * 6.5) + i) * (0.1 + flutter * 0.8);
+      this.ribbons[i].rotation.z = side * -(0.18 + Math.sin(elapsed * (3.4 + gust * 4.2) + i) * 0.08);
     }
     this.tpCharacterGroup.rotation.z = THREE.MathUtils.lerp(
       this.tpCharacterGroup.rotation.z,
@@ -902,7 +1375,7 @@ export class PlayerRig {
     );
     const ringMat = this.tpAuraRing.material as THREE.MeshBasicMaterial;
     ringMat.color.setHex(spell.accentHex);
-    ringMat.opacity = 0.26 + chargeProgress * 0.34 + (isCasting ? 0.22 : 0);
+    ringMat.opacity = 0.24 + chargeProgress * 0.34 + (isCasting ? 0.22 : 0);
     this.tpAuraRing.rotation.z += dt * (1.2 + chargeProgress * 4);
   }
 

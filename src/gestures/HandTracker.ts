@@ -7,6 +7,60 @@ export interface HandTrackingFrame {
   detection: GestureDetectionResult;
 }
 
+export interface HandPoseTransform {
+  offsetX: number;
+  offsetY: number;
+  offsetZ: number;
+  pitch: number;
+  yaw: number;
+  roll: number;
+  openness: number;
+}
+
+/**
+ * Pure 1:1 pose estimator converting normalized 21-point hand landmarks
+ * (wrist = 0, index MCP = 5, middle MCP = 9, pinky MCP = 17) into smooth
+ * clamped arm/wrist position offsets and palm orientation Euler angles.
+ */
+export function computeHandPoseTransform(lm: HandLandmark[]): HandPoseTransform {
+  if (lm.length < 21) {
+    return { offsetX: 0, offsetY: 0, offsetZ: 0, pitch: 0, yaw: 0, roll: 0, openness: 0.5 };
+  }
+  const wrist = lm[0];
+  const indexMcp = lm[5];
+  const middleMcp = lm[9];
+  const pinkyMcp = lm[17];
+
+  // Center-relative normalized wrist offsets mapped gently into FPS camera space
+  const offsetX = Math.max(-0.22, Math.min(0.22, (wrist.x - 0.58) * 0.62));
+  const offsetY = Math.max(-0.18, Math.min(0.22, (0.72 - wrist.y) * 0.56));
+  const palmSpan = Math.max(0.06, Math.hypot(middleMcp.x - wrist.x, middleMcp.y - wrist.y));
+  const offsetZ = Math.max(-0.14, Math.min(0.14, (0.22 - palmSpan) * 0.65));
+
+  // Hand roll from wrist->middle knuckle vector
+  const vx = middleMcp.x - wrist.x;
+  const vy = wrist.y - middleMcp.y;
+  const roll = Math.max(-1.15, Math.min(1.15, -Math.atan2(vx, Math.max(0.02, vy))));
+
+  // Palm pitch from apparent vertical tilt
+  const depthTilt = (middleMcp.z - wrist.z) * 4.5;
+  const pitch = Math.max(-0.95, Math.min(0.95, depthTilt + (vy - palmSpan * 0.72) * 1.4));
+
+  // Palm yaw from pinky-to-index lateral spread & depth difference
+  const dzSide = (indexMcp.z - pinkyMcp.z) * 5.2;
+  const yaw = Math.max(-1.1, Math.min(1.1, dzSide));
+
+  // Average fingertip extension normalized by palm size
+  const tipIds = [4, 8, 12, 16, 20];
+  let sumExt = 0;
+  for (const id of tipIds) {
+    sumExt += Math.hypot(lm[id].x - wrist.x, lm[id].y - wrist.y) / palmSpan;
+  }
+  const openness = Math.max(0, Math.min(1, (sumExt / tipIds.length - 0.85) / 1.05));
+
+  return { offsetX, offsetY, offsetZ, pitch, yaw, roll, openness };
+}
+
 const MEDIAPIPE_WASM_URLS = [
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm',
   'https://unpkg.com/@mediapipe/tasks-vision@1.5.0/wasm',
@@ -173,28 +227,29 @@ export function drawNeonHandSkeleton(
 ): void {
   ctx.clearRect(0, 0, width, height);
 
-  // Perspective holographic wireframe floor grid matching reference Image 2
+  // Soft anime radial aura & delicate arcane arc ring (replaces harsh sci-fi grid)
   ctx.save();
-  ctx.strokeStyle = 'rgba(125, 211, 252, 0.16)';
+  const cx = width * 0.5;
+  const cy = height * 0.56;
+  const bgGlow = ctx.createRadialGradient(cx, cy, 4, cx, cy, width * 0.48);
+  bgGlow.addColorStop(0, `${accentColor}28`);
+  bgGlow.addColorStop(0.55, `${secondaryColor}12`);
+  bgGlow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = bgGlow;
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
   ctx.lineWidth = 1;
-  const rows = 5;
-  for (let i = 1; i <= rows; i++) {
-    const t = i / rows;
-    const y = height * 0.54 + t * t * height * 0.46;
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(width, y);
-    ctx.stroke();
-  }
-  const cols = 8;
-  for (let i = -cols; i <= cols; i++) {
-    const topX = width * 0.5 + i * 14;
-    const botX = width * 0.5 + i * 44;
-    ctx.beginPath();
-    ctx.moveTo(topX, height * 0.56);
-    ctx.lineTo(botX, height);
-    ctx.stroke();
-  }
+  ctx.beginPath();
+  ctx.arc(cx, cy, Math.min(width, height) * 0.36, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.setLineDash([4, 6]);
+  ctx.strokeStyle = `${secondaryColor}44`;
+  ctx.beginPath();
+  ctx.arc(cx, cy, Math.min(width, height) * 0.41, -Math.PI * 0.85, -Math.PI * 0.15);
+  ctx.stroke();
+  ctx.setLineDash([]);
   ctx.restore();
 
   if (!hands || hands.length === 0) return;
@@ -203,45 +258,56 @@ export function drawNeonHandSkeleton(
     const lm = hands[h];
     if (lm.length < 21) continue;
 
+    // Auto-fit hands whose fingertips extend near/above the top edge (e.g. Hands Raised High)
+    let minY = 1;
+    let maxY = 0;
+    for (let i = 0; i < 21; i++) {
+      if (lm[i].y < minY) minY = lm[i].y;
+      if (lm[i].y > maxY) maxY = lm[i].y;
+    }
+    const shiftY = minY < 0.12 ? 0.14 - minY : maxY > 0.9 ? 0.88 - maxY : 0;
+
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    const grad = ctx.createLinearGradient(0, height * 0.2, width, height * 0.85);
+    const grad = ctx.createLinearGradient(0, height * 0.18, width, height * 0.84);
     grad.addColorStop(0, h === 0 ? secondaryColor : accentColor);
-    grad.addColorStop(0.55, h === 0 ? accentColor : '#e879f9');
-    grad.addColorStop(1, '#e879f9');
+    grad.addColorStop(0.6, accentColor);
+    grad.addColorStop(1, '#ffffff');
 
-    // Outer neon bloom stroke
+    // Soft layered anime energy glow along hand contours
     ctx.strokeStyle = grad;
     ctx.shadowColor = h === 0 ? accentColor : secondaryColor;
-    ctx.shadowBlur = 14;
-    ctx.lineWidth = 3.8;
+    ctx.shadowBlur = 11;
+    ctx.globalAlpha = 0.86;
+    ctx.lineWidth = 3.2;
     ctx.beginPath();
     for (const [a, b] of HAND_CONNECTIONS) {
-      ctx.moveTo(lm[a].x * width, lm[a].y * height);
-      ctx.lineTo(lm[b].x * width, lm[b].y * height);
+      ctx.moveTo(lm[a].x * width, (lm[a].y + shiftY) * height);
+      ctx.lineTo(lm[b].x * width, (lm[b].y + shiftY) * height);
     }
     ctx.stroke();
 
-    // Inner bright hollow bone core
-    ctx.strokeStyle = 'rgba(240, 252, 255, 0.92)';
+    // Crisp luminous bone core
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
     ctx.shadowBlur = 0;
-    ctx.lineWidth = 1.25;
+    ctx.globalAlpha = 0.95;
+    ctx.lineWidth = 1.1;
     ctx.stroke();
 
-    // Joint ring sockets & bright fingertip sparks
+    // Delicate joint rings & refined fingertip sparkles
     for (let i = 0; i < 21; i++) {
       const isTip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
       const x = lm[i].x * width;
-      const y = lm[i].y * height;
+      const y = (lm[i].y + shiftY) * height;
       ctx.beginPath();
-      ctx.fillStyle = isTip ? '#ffffff' : '#0b1224';
-      ctx.strokeStyle = isTip ? '#ffffff' : i > 12 ? '#e879f9' : secondaryColor;
-      ctx.lineWidth = 1.4;
-      ctx.shadowColor = i > 12 ? accentColor : secondaryColor;
-      ctx.shadowBlur = isTip ? 10 : 6;
-      ctx.arc(x, y, isTip ? 3.4 : 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = isTip ? '#fffdf8' : 'rgba(15, 23, 42, 0.72)';
+      ctx.strokeStyle = isTip ? accentColor : secondaryColor;
+      ctx.lineWidth = isTip ? 1.2 : 1.0;
+      ctx.shadowColor = isTip ? accentColor : secondaryColor;
+      ctx.shadowBlur = isTip ? 8 : 3;
+      ctx.arc(x, y, isTip ? 2.7 : 2.0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }

@@ -12,7 +12,7 @@ test('clamp01 clamps bounds and handles NaN safely', () => {
 test('sanitizeSettings merges partial input and enforces valid ranges', () => {
   assert.deepEqual(sanitizeSettings(null), DEFAULT_SETTINGS);
   assert.deepEqual(
-    sanitizeSettings({ sfxVolume: 2.5, musicVolume: -1, musicEnabled: false }),
-    { sfxVolume: 1, musicVolume: 0, musicEnabled: false },
+    sanitizeSettings({ sfxVolume: 2.5, musicVolume: -1, musicEnabled: false, voiceCallouts: true }),
+    { sfxVolume: 1, musicVolume: 0, musicEnabled: false, voiceCallouts: true },
   );
 });

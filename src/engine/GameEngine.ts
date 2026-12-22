@@ -28,6 +28,7 @@ import {
 } from '../spells/SpellRegistry';
 import { createInitialPlayerState, PLAYER_EYE_HEIGHT, stepPlayerPhysics, type PlayerState } from './PlayerPhysics';
 import { DestructionSystem } from './DestructionSystem';
+import { StormSystem } from './StormSystem';
 import { PlayerRig } from './PlayerRig';
 import { AssetLoader } from './AssetLoader';
 import { MeadowRuinsWorld } from '../worlds/MeadowRuinsWorld';
@@ -47,9 +48,11 @@ import { PeerMultiplayer, type NetMessage } from '../network/PeerMultiplayer';
 import { RemoteFighterRig } from '../network/RemoteFighterRig';
 import {
   buildPreviewHandPose,
+  buildRelaxedHandPose,
   GestureStabilizer,
 } from '../gestures/GestureClassifier';
 import { drawNeonHandSkeleton, HandTracker } from '../gestures/HandTracker';
+import type { CinemaOverlayMode } from '../ui/AnimeImpactOverlay';
 
 const _camDir = new THREE.Vector3();
 const _castOrigin = new THREE.Vector3();
@@ -69,6 +72,7 @@ function detectSoftwareWebGL(): boolean {
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onGameStateChange: (state: GameState) => void;
+  onCinemaOverlay?: (mode: CinemaOverlayMode, durationMs: number, angleDeg?: number) => void;
 }
 
 export class GameEngine {
@@ -90,6 +94,7 @@ export class GameEngine {
   private activeWorld: ArcanaWorld;
   private readonly maxAniso: number;
   private readonly destruction: DestructionSystem;
+  private readonly stormSystem: StormSystem;
   private readonly assetLoader = new AssetLoader();
   private readonly playerRig: PlayerRig;
   private readonly vfx: SpellVFXManager;
@@ -119,8 +124,14 @@ export class GameEngine {
 
   private gameState: GameState = 'title';
   private quality: QualityLevel = 'medium';
-  private cameraMode: CameraMode = 'first';
-  private autoThirdPersonTimer = 0;
+  private cameraMode: CameraMode = 'third';
+  private skyRiseTimer = 0;
+  private skyRiseDuration = 1.0;
+  private skyRiseStartY = 0;
+  private skyRisePeakHeight = 0;
+  private skyRiseCameraPull = 0;
+  private skyRiseSpellId: SpellId | null = null;
+  private skyRiseVisual = 0;
 
   private player: PlayerState = createInitialPlayerState();
   private hp = 100;
@@ -157,7 +168,12 @@ export class GameEngine {
   private bufferedSpellId: SpellId | null = null;
   private bufferedSpellTimer = 0;
   private anticipationGesture: string = 'none';
+  private handPoseHoldTimer = 0;
   private hitstopTimer = 0;
+  private annihilationTriggered = false;
+  private annihilationTimer = 0;
+  private stormIntensity = 0;
+  private baseFogDensity = 0.0062;
   private trauma = 0;
   private isPointerLocked = false;
   private skipNextLockDelta = false;
@@ -256,9 +272,10 @@ export class GameEngine {
     this.fog = new THREE.FogExp2(0xc9e2ea, 0.0062);
     this.scene.fog = this.fog;
 
-    // Studio RoomEnvironment reflection for metallic trims & runes
+    // Subtle sky-balanced environment reflection (eliminates blinding white studio glare)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.08).texture;
+    this.scene.environmentIntensity = 0.2;
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(66, width / height, 0.1, 450);
@@ -291,6 +308,11 @@ export class GameEngine {
     this.destruction = new DestructionSystem(this.maxAniso, !this.isSoftwareGl);
     this.destruction.setWorld(this.worldId, (x, z) => this.activeWorld.getGroundHeight(x, z));
     this.scene.add(this.destruction.root);
+
+    this.stormSystem = new StormSystem();
+    this.stormSystem.setWorld(this.worldId);
+    this.scene.add(this.stormSystem.root);
+
     this.applyWorldEnvironment(this.activeWorld);
     this.audio.setAmbientWorld(this.worldId);
 
@@ -439,7 +461,6 @@ export class GameEngine {
       this.keysHeld.clear();
       this.isCharging = false;
       this.chargeProgress = 0;
-      this.autoThirdPersonTimer = 0;
     } else {
       this.keysHeld.clear();
       this.isCharging = false;
@@ -462,6 +483,7 @@ export class GameEngine {
     this.hotbarPage = spell.setIndex;
     this.isCharging = false;
     this.chargeProgress = 0;
+    this.handPoseHoldTimer = 2.2;
     this.audio.stopCharge();
     this.emitHud();
   }
@@ -501,9 +523,9 @@ export class GameEngine {
       this.renderer.setPixelRatio(ratio);
       if (this.bloomPass) {
         this.bloomPass.enabled = quality !== 'low';
-        this.bloomPass.strength = quality === 'high' ? 0.38 : 0.34;
-        this.bloomPass.radius = 0.28;
-        this.bloomPass.threshold = 0.92;
+        this.bloomPass.strength = quality === 'high' ? 0.22 : 0.18;
+        this.bloomPass.radius = 0.24;
+        this.bloomPass.threshold = 0.98;
       }
       this.renderer.shadowMap.enabled = quality !== 'low';
     }
@@ -516,8 +538,13 @@ export class GameEngine {
     this.emitHud();
   }
 
-  public setAudioMix(sfxVolume: number, musicVolume: number, musicEnabled: boolean): void {
-    this.audio.setMix(sfxVolume, musicVolume, musicEnabled);
+  public setAudioMix(
+    sfxVolume: number,
+    musicVolume: number,
+    musicEnabled: boolean,
+    voiceCallouts = false,
+  ): void {
+    this.audio.setMix(sfxVolume, musicVolume, musicEnabled, voiceCallouts);
   }
 
   public resetArena(): void {
@@ -540,6 +567,10 @@ export class GameEngine {
     this.playerInvulnTimer = 0;
     this.damageFlash = 0;
     this.stageOutcome = 'none';
+    this.annihilationTriggered = false;
+    this.annihilationTimer = 0;
+    this.stormIntensity = 0;
+    this.stormSystem.reset();
     this.popups = [];
     if (this.gameMode === 'campaign') {
       this.bossManager.spawnStage(this.worldId, (x, z) => this.activeWorld.getGroundHeight(x, z));
@@ -626,6 +657,9 @@ export class GameEngine {
       onBossAttack: () => {
         this.audio.playBossAttack();
       },
+      onBossTelegraph: () => {
+        this.audio.playAoeWarning();
+      },
       onPlayerProjectileHit: (damage) => {
         const outcome = evaluatePlayerHit(
           this.vfx.getAegisRemaining() > 0,
@@ -671,6 +705,13 @@ export class GameEngine {
     this.applyWorldEnvironment(this.activeWorld);
     this.audio.setAmbientWorld(nextId);
     this.destruction.setWorld(nextId, (x, z) => this.activeWorld.getGroundHeight(x, z));
+    this.stormSystem.setWorld(nextId);
+    this.annihilationTriggered = false;
+    this.annihilationTimer = 0;
+    this.stormIntensity = 0;
+    this.skyRiseTimer = 0;
+    this.skyRiseVisual = 0;
+    this.skyRiseSpellId = null;
     this.vfx.reset();
     this.cooldowns = createInitialCooldowns();
     this.aura = this.maxAura;
@@ -727,6 +768,7 @@ export class GameEngine {
     const c = world.config;
     this.fog.color.setHex(c.fogColor);
     this.fog.density = c.fogDensity;
+    this.baseFogDensity = c.fogDensity;
     this.sunLight.color.setHex(c.sunColor);
     this.sunLight.intensity = c.sunIntensity;
     this.sunLight.position.set(c.sunPosition[0], c.sunPosition[1], c.sunPosition[2]);
@@ -776,6 +818,44 @@ export class GameEngine {
     this.fireSpell(id);
   }
 
+  private startSkyRise(
+    spellId: SpellId,
+    peakHeight: number,
+    duration: number,
+    cameraPull: number,
+  ): void {
+    const groundY = this.activeWorld.getGroundHeight(this.player.x, this.player.z);
+    // Avoid compounding infinitely if cast mid-air
+    this.skyRiseStartY = Math.min(this.player.y, groundY + 1.8);
+    this.skyRisePeakHeight = peakHeight;
+    this.skyRiseDuration = duration;
+    this.skyRiseTimer = duration;
+    this.skyRiseCameraPull = cameraPull;
+    this.skyRiseSpellId = spellId;
+    this.player.vy = 0;
+    this.player.grounded = false;
+  }
+
+  private computeCastOrigin(outDir: THREE.Vector3, outOrigin: THREE.Vector3): void {
+    this.camera.getWorldDirection(outDir).normalize();
+    if (this.cameraMode === 'third') {
+      // Launch straight from the hero's hands/chest in 3rd-person instead of behind the camera
+      const sinY = Math.sin(this.player.yaw);
+      const cosY = Math.cos(this.player.yaw);
+      outDir.set(
+        -sinY * Math.cos(this.player.pitch),
+        Math.sin(this.player.pitch),
+        -cosY * Math.cos(this.player.pitch),
+      ).normalize();
+      outOrigin
+        .set(this.player.x, this.player.y + 1.55, this.player.z)
+        .addScaledVector(outDir, 1.35);
+    } else {
+      outOrigin.copy(this.camera.position).addScaledVector(outDir, 1.45);
+      outOrigin.y -= 0.16;
+    }
+  }
+
   private fireSpell(spellId: SpellId): void {
     const spell = getSpellById(spellId);
     this.audio.unlock();
@@ -783,12 +863,22 @@ export class GameEngine {
     this.cooldowns = { ...this.cooldowns, [spellId]: spell.cooldown };
     this.isCharging = false;
     this.chargeProgress = 0;
+    this.handPoseHoldTimer = 2.5;
     this.audio.playSpellCast(spellId);
 
     this.trauma = Math.min(1, this.trauma + spell.cameraShake * 0.65);
-    // Impact-only hitstop: never freeze the camera during cast startup
-    if (spell.triggersThirdPerson) {
-      this.autoThirdPersonTimer = Math.max(this.autoThirdPersonTimer, 2.8);
+
+    // Sky-rise levitation choreography for heavy/ultimate anime spells
+    if (spellId === 'spirit_bomb') {
+      this.startSkyRise(spellId, 7.6, 1.55, 1.0);
+    } else if (spellId === 'crimson_domain') {
+      this.startSkyRise(spellId, 4.2, 1.08, 0.8);
+    } else if (spellId === 'void_purple') {
+      this.startSkyRise(spellId, 2.8, 0.88, 0.62);
+    } else if (spellId === 'lightning_blade') {
+      this.startSkyRise(spellId, 2.2, 0.68, 0.52);
+    } else if (spellId === 'azure_wave') {
+      this.startSkyRise(spellId, 1.4, 0.82, 0.42);
     }
 
     // Lightning Blade forward storm dash impulse
@@ -800,11 +890,7 @@ export class GameEngine {
       this.player.dashTimer = Math.max(this.player.dashTimer, 0.22);
     }
 
-    this.camera.getWorldDirection(_camDir).normalize();
-    _castOrigin
-      .copy(this.camera.position)
-      .addScaledVector(_camDir, 1.45);
-    _castOrigin.y -= 0.16;
+    this.computeCastOrigin(_camDir, _castOrigin);
 
     this.vfx.castSpell(
       spellId,
@@ -820,7 +906,7 @@ export class GameEngine {
             this.comboCount += hitCount + shatteredCount * 2;
             this.comboTimer = 4.5;
             this.trauma = Math.min(1, this.trauma + shake);
-            if (hitstop > 0) this.hitstopTimer = Math.max(this.hitstopTimer, Math.min(0.028, hitstop));
+            if (hitstop > 0) this.hitstopTimer = Math.max(this.hitstopTimer, Math.min(0.014, hitstop));
           }
         },
         onImpactFlash: (hexColor, durationMs, fovKick) => {
@@ -828,6 +914,16 @@ export class GameEngine {
         },
         onCombatDamage: (pos, radius, damage) => {
           this.handleSpellCombatImpact(spellId, pos, radius, damage);
+        },
+        onCinemaOverlay: (mode, durationMs, angleDeg) => {
+          this.callbacks.onCinemaOverlay?.(mode, durationMs, angleDeg);
+        },
+        onLevitate: (vy) => {
+          if (this.skyRiseTimer <= 0) {
+            this.player.vy = Math.max(this.player.vy, vy);
+          }
+          this.player.grounded = false;
+          this.player.jumpsRemaining = Math.max(this.player.jumpsRemaining, 1);
         },
       },
     );
@@ -1447,11 +1543,17 @@ export class GameEngine {
     if (this.gameState !== 'paused') {
       this.elapsed += dt;
 
-      // Hitstop freezes physics briefly while keeping shake & visuals alive
+      // Hitstop freezes physics briefly while 100% annihilation eases into dramatic anime slow-motion!
       let simDt = dt;
+      if (this.annihilationTimer > 0) {
+        this.annihilationTimer = Math.max(0, this.annihilationTimer - dt);
+        const p = this.annihilationTimer / 2.6;
+        const slowCurve = Math.sin(p * Math.PI);
+        simDt = dt * THREE.MathUtils.lerp(1.0, 0.25, slowCurve);
+      }
       if (this.hitstopTimer > 0) {
         this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
-        simDt = dt * 0.08;
+        simDt = Math.min(simDt, dt * 0.08);
       }
 
       this.updateSimulation(dt, simDt, now);
@@ -1480,7 +1582,7 @@ export class GameEngine {
       const groundY = this.activeWorld.getGroundHeight(0, 8);
       this.playerRig.tpCharacterGroup.position.set(0, groundY + 0.05, 8);
       this.playerRig.tpCharacterGroup.rotation.y = Math.PI;
-      this.playerRig.update(dt, this.elapsed, this.activeSpellId, 0.25, false, 1.5, 0, false);
+      this.playerRig.update(dt, this.elapsed, this.activeSpellId, 0.08, false, 1.5, 0, false, null, false);
       this.activeWorld.update(this.elapsed, 0);
       this.destruction.update(dt, this.elapsed);
       return;
@@ -1560,7 +1662,6 @@ export class GameEngine {
     if (events.jumped) this.audio.playJump(false);
     if (events.doubleJumped) {
       this.audio.playJump(true);
-      this.autoThirdPersonTimer = Math.max(this.autoThirdPersonTimer, 0.85);
     }
     if (events.updrafted) {
       this.audio.playJump(true);
@@ -1568,20 +1669,36 @@ export class GameEngine {
     }
     if (events.dashed) {
       this.audio.playDash();
-      this.autoThirdPersonTimer = Math.max(this.autoThirdPersonTimer, 0.65);
     }
     if (events.landed) {
       this.trauma = Math.min(1, this.trauma + this.player.landImpulse * 0.25);
     }
-    if (this.player.isWallRunning) {
-      this.autoThirdPersonTimer = Math.max(this.autoThirdPersonTimer, 0.45);
-    }
-    if (this.autoThirdPersonTimer > 0) {
-      this.autoThirdPersonTimer = Math.max(0, this.autoThirdPersonTimer - dt);
-    }
 
-    // Camera mode (manual V toggle or brief cinematic auto third-person on dash/ultimate)
-    const effectiveThird = this.cameraMode === 'third' || this.autoThirdPersonTimer > 0;
+    // Update smooth sky-rise ultimate levitation (uses unscaled dt so camera never hitches)
+    let skyCraneFactor = 0;
+    if (this.skyRiseTimer > 0) {
+      this.skyRiseTimer = Math.max(0, this.skyRiseTimer - dt);
+      const p = 1 - this.skyRiseTimer / Math.max(0.01, this.skyRiseDuration);
+      const riseCurve =
+        p < 0.34
+          ? 1 - Math.pow(1 - p / 0.34, 3)
+          : p < 0.78
+            ? 1
+            : Math.cos(((p - 0.78) / 0.22) * (Math.PI * 0.5));
+      const targetY = this.skyRiseStartY + this.skyRisePeakHeight * riseCurve;
+      this.player.y = THREE.MathUtils.lerp(this.player.y, targetY, 1 - Math.exp(-9.0 * dt));
+      this.player.vy = 0;
+      this.player.grounded = false;
+      this.player.jumpsRemaining = Math.max(this.player.jumpsRemaining, 1);
+      skyCraneFactor = Math.sin(p * Math.PI) * this.skyRiseCameraPull;
+      if (this.skyRiseTimer <= 0) {
+        this.skyRiseSpellId = null;
+      }
+    }
+    this.skyRiseVisual = THREE.MathUtils.lerp(this.skyRiseVisual, skyCraneFactor, 1 - Math.exp(-8 * dt));
+
+    // Persistent camera mode — strictly respects player's V toggle with zero auto-flipping!
+    const effectiveThird = this.cameraMode === 'third';
     const damp = 1 - Math.exp(-12 * dt);
 
     // Camera shake trauma decay
@@ -1615,10 +1732,12 @@ export class GameEngine {
       this.impactFlashEl.style.opacity = '0';
     }
 
-    // Dynamic FOV kick on dash / beam / heavy casts
+    // Dynamic FOV kick on dash / beam / sky-rise ultimates
     this.fovKick = Math.max(0, this.fovKick - dt * 16);
     const targetFov =
-      (this.player.dashTimer > 0 ? 78 : this.vfx.isBeamActive() ? 72 : 66) + this.fovKick;
+      (this.player.dashTimer > 0 ? 78 : this.vfx.isBeamActive() ? 72 : 66) +
+      this.fovKick +
+      this.skyRiseVisual * 6.5;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, damp);
       this.camera.updateProjectionMatrix();
@@ -1646,18 +1765,20 @@ export class GameEngine {
 
       const sinY = Math.sin(this.player.yaw);
       const cosY = Math.cos(this.player.yaw);
-      const desiredX = this.player.x + sinY * 6.2 + cosY * 1.05;
-      const desiredY = this.player.y + 3.2 - this.player.pitch * 2.2;
-      const desiredZ = this.player.z + cosY * 6.2 - sinY * 1.05;
+      const dist = 6.2 + this.skyRiseVisual * 3.1;
+      const sideOffset = 1.05 * (1 - this.skyRiseVisual * 0.45);
+      const desiredX = this.player.x + sinY * dist + cosY * sideOffset;
+      const desiredY = this.player.y + 3.2 - this.skyRiseVisual * 1.45 - this.player.pitch * 2.2;
+      const desiredZ = this.player.z + cosY * dist - sinY * sideOffset;
       this.tpCamPos.lerp(_tmpVec.set(desiredX, Math.max(1.1, desiredY), desiredZ), damp);
       this.camera.position.set(
         this.tpCamPos.x + shakeX,
         this.tpCamPos.y + shakeY,
         this.tpCamPos.z,
       );
-      const lookX = this.player.x - sinY * 12;
-      const lookY = this.player.y + 1.85 + this.player.pitch * 7.5;
-      const lookZ = this.player.z - cosY * 12;
+      const lookX = this.player.x - sinY * (12 + this.skyRiseVisual * 4);
+      const lookY = this.player.y + 1.85 + this.skyRiseVisual * 1.55 + this.player.pitch * 7.5;
+      const lookZ = this.player.z - cosY * (12 + this.skyRiseVisual * 4);
       this.tpCamLook.lerp(_tmpVec.set(lookX, lookY, lookZ), damp);
       this.camera.lookAt(this.tpCamLook);
     }
@@ -1694,20 +1815,39 @@ export class GameEngine {
       }
       this.currentHands = this.handTracker.getInterpolatedHands(dt);
     } else {
-      // Animate neon skeleton preview matching active spell gesture when webcam is off
-      this.currentHands = buildPreviewHandPose(this.activeSpellId, this.elapsed);
-      const activeSpell = getSpellById(this.activeSpellId);
-      this.detectedGesture = {
-        gesture: activeSpell.gestureId,
-        spellId: activeSpell.id,
-        confidence: 1,
-        label: activeSpell.gestureName,
-        handCount: this.currentHands.length,
-      };
+      // Show natural relaxed open hand when idle; smoothly morph into active spell seal when selecting/charging/casting
+      if (this.handPoseHoldTimer > 0) this.handPoseHoldTimer = Math.max(0, this.handPoseHoldTimer - dt);
+      const posingNow = this.handPoseHoldTimer > 0 || this.chargeProgress > 0.04 || this.vfx.isBeamActive();
+      if (posingNow) {
+        this.currentHands = buildPreviewHandPose(this.activeSpellId, this.elapsed);
+        const activeSpell = getSpellById(this.activeSpellId);
+        this.detectedGesture = {
+          gesture: activeSpell.gestureId,
+          spellId: activeSpell.id,
+          confidence: 1,
+          label: activeSpell.gestureName,
+          handCount: this.currentHands.length,
+        };
+      } else {
+        this.currentHands = buildRelaxedHandPose(this.elapsed);
+        this.detectedGesture = {
+          gesture: 'none',
+          spellId: null,
+          confidence: 0,
+          label: 'Relaxed Hand',
+          handCount: 1,
+        };
+      }
       this.stabilityProgress = this.chargeProgress;
     }
 
-    // Update character rig & sculpted 3D hands (live MediaPipe finger curls when active)
+    const isHandPosing =
+      this.handPoseHoldTimer > 0 ||
+      this.chargeProgress > 0.04 ||
+      this.vfx.isBeamActive() ||
+      (this.handTracker.isActive() && this.currentHands.length > 0);
+
+    // Update character rig & sculpted 3D hands (natural idle -> smooth seal transition + sky-rise pose + storm wind physics)
     this.playerRig.update(
       dt,
       this.elapsed,
@@ -1718,12 +1858,13 @@ export class GameEngine {
       this.player.distanceTraveled,
       this.player.isWallRunning,
       this.handTracker.isActive() ? this.currentHands : null,
+      isHandPosing,
+      this.stormIntensity,
+      this.skyRiseVisual,
     );
 
-    // Update VFX & Destruction
-    this.camera.getWorldDirection(_camDir).normalize();
-    _castOrigin.copy(this.camera.position).addScaledVector(_camDir, 1.45);
-    _castOrigin.y -= 0.16;
+    // Update VFX & Destruction (origin anchored cleanly at hero hands in 3rd-person!)
+    this.computeCastOrigin(_camDir, _castOrigin);
     _tmpVec.set(this.player.x, this.player.y, this.player.z);
     this.vfx.update(
       simDt,
@@ -1741,7 +1882,7 @@ export class GameEngine {
             this.comboCount += hitCount + shatteredCount * 2;
             this.comboTimer = 4.5;
             this.trauma = Math.min(1, this.trauma + hitShake);
-            if (hitstop > 0) this.hitstopTimer = Math.max(this.hitstopTimer, Math.min(0.028, hitstop));
+            if (hitstop > 0) this.hitstopTimer = Math.max(this.hitstopTimer, Math.min(0.014, hitstop));
           }
         },
         onImpactFlash: (hexColor, durationMs, fovKick) => {
@@ -1749,6 +1890,16 @@ export class GameEngine {
         },
         onCombatDamage: (pos, radius, damage) => {
           this.handleSpellCombatImpact(this.activeSpellId, pos, radius, damage);
+        },
+        onCinemaOverlay: (mode, durationMs, angleDeg) => {
+          this.callbacks.onCinemaOverlay?.(mode, durationMs, angleDeg);
+        },
+        onLevitate: (vy) => {
+          if (this.skyRiseTimer <= 0) {
+            this.player.vy = Math.max(this.player.vy, vy);
+          }
+          this.player.grounded = false;
+          this.player.jumpsRemaining = Math.max(this.player.jumpsRemaining, 1);
         },
       },
     );
@@ -1815,13 +1966,42 @@ export class GameEngine {
     }
     this.destruction.update(simDt, this.elapsed);
 
-    // Shift sky & fog mood into pitch-dark crimson void during Crimson Domain
+    // Check 100% arena annihilation slow-motion cinematic climax (once per arena reset!)
+    const destStatus = this.destruction.getStatus();
+    if (destStatus.total > 0 && destStatus.destructionPct >= 100 && !this.annihilationTriggered) {
+      this.annihilationTriggered = true;
+      this.annihilationTimer = 2.6;
+      this.trauma = Math.min(1, this.trauma + 0.85);
+      this.fovKick = 9.5;
+      this.triggerImpactFlash('#fb7185', 220, 8);
+      this.audio.playAnnihilationBoom();
+      this.stormSystem.triggerBolt(this.player.x, this.player.z, (i) => this.audio.playThunder(i));
+    }
+
+    // Dynamic storm weather escalating with arena destruction %
+    const stormMod = this.stormSystem.update(
+      dt,
+      destStatus.destructionPct,
+      this.player.x,
+      this.player.z,
+      (intensity) => this.audio.playThunder(intensity),
+    );
+    this.stormIntensity = stormMod.intensity;
+
+    // Harmoniously blend storm twilight + soft lightning flash + Crimson Domain darkness
     const dark = this.vfx.getDomainDarkness();
     const wc = this.activeWorld.config;
     this.activeWorld.update(this.elapsed, dark);
-    this.fog.color.setHex(wc.fogColor).lerp(new THREE.Color(wc.domainFogColor), dark * 0.96);
-    this.sunLight.intensity = THREE.MathUtils.lerp(wc.sunIntensity, 0.22, dark);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(wc.hemiIntensity, 0.16, dark);
+    this.fog.color
+      .setHex(wc.fogColor)
+      .lerp(new THREE.Color(stormMod.stormTintHex), stormMod.intensity * 0.62)
+      .lerp(new THREE.Color(wc.domainFogColor), dark * 0.96);
+    this.fog.density = this.baseFogDensity * stormMod.fogDensityMult;
+    const flashBoost = stormMod.lightningFlash * 1.15;
+    this.sunLight.intensity =
+      THREE.MathUtils.lerp(wc.sunIntensity * stormMod.sunDimMult, 0.22, dark) + flashBoost;
+    this.hemiLight.intensity =
+      THREE.MathUtils.lerp(wc.hemiIntensity * stormMod.hemiDimMult, 0.16, dark) + flashBoost * 0.45;
 
     // Draw neon wireframe skeleton into bottom-right PiP canvas
     if (this.pipCanvas) {
@@ -1880,6 +2060,9 @@ export class GameEngine {
       cooldowns: { ...this.cooldowns },
       pillarsRemaining: status.intact,
       totalPillars: status.total,
+      destructionPct: status.destructionPct,
+      stormIntensity: this.stormIntensity,
+      annihilationProgress: this.annihilationTimer > 0 ? this.annihilationTimer / 2.6 : 0,
       score: Math.round(this.score),
       isMuted: this.audio.isMuted(),
       isPointerLocked: this.isPointerLocked,
@@ -1967,6 +2150,7 @@ export class GameEngine {
     this.mp.disconnect();
     this.remoteRig.dispose();
     this.destruction.dispose();
+    this.stormSystem.dispose();
     this.bossManager.dispose();
     this.playerRig.dispose();
     this.vfx.dispose();

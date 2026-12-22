@@ -13,65 +13,212 @@ function createMeadowGroundTextures(): {
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#53883b';
+  ctx.fillStyle = '#539e38';
   ctx.fillRect(0, 0, size, size);
 
   const bc = document.createElement('canvas');
   bc.width = size;
   bc.height = size;
   const bctx = bc.getContext('2d')!;
-  bctx.fillStyle = '#787878';
+  bctx.fillStyle = '#808080';
   bctx.fillRect(0, 0, size, size);
 
-  // Rich layered organic grass soil & blade shading
-  for (let i = 0; i < 2800; i++) {
+  // Broad painterly Genshin/Ghibli sunlight-and-meadow brushstrokes
+  for (let i = 0; i < 1800; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    const r = 4 + Math.random() * 18;
+    const rx = 10 + Math.random() * 28;
+    const ry = rx * (0.35 + Math.random() * 0.25);
     const colors = [
-      'rgba(116, 168, 68, 0.25)',
-      'rgba(68, 122, 46, 0.24)',
-      'rgba(142, 182, 82, 0.16)',
-      'rgba(52, 92, 36, 0.24)',
+      'rgba(116, 186, 68, 0.22)',
+      'rgba(70, 148, 52, 0.20)',
+      'rgba(148, 206, 86, 0.16)',
+      'rgba(58, 128, 58, 0.16)',
     ];
     ctx.fillStyle = colors[i % colors.length];
     ctx.beginPath();
-    ctx.ellipse(x, y, r, r * 0.44, Math.random() * Math.PI, 0, Math.PI * 2);
+    ctx.ellipse(x, y, rx, ry, Math.random() * Math.PI, 0, Math.PI * 2);
     ctx.fill();
 
-    bctx.fillStyle = i % 2 === 0 ? 'rgba(180,180,180,0.18)' : 'rgba(70,70,70,0.18)';
+    bctx.fillStyle = i % 2 === 0 ? 'rgba(165,165,165,0.12)' : 'rgba(95,95,95,0.12)';
     bctx.beginPath();
-    bctx.ellipse(x, y, r * 0.7, r * 0.35, Math.random() * Math.PI, 0, Math.PI * 2);
+    bctx.ellipse(x, y, rx * 0.65, ry * 0.5, Math.random() * Math.PI, 0, Math.PI * 2);
     bctx.fill();
   }
 
-  // Subtle wildflower accents
-  for (let i = 0; i < 240; i++) {
+  // Delicate clover flecks
+  for (let i = 0; i < 180; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    ctx.fillStyle =
-      i % 4 === 0
-        ? 'rgba(255, 250, 224, 0.56)'
-        : i % 4 === 1
-          ? 'rgba(186, 230, 253, 0.48)'
-          : i % 4 === 2
-            ? 'rgba(253, 220, 148, 0.48)'
-            : 'rgba(248, 198, 212, 0.4)';
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(182, 224, 112, 0.28)' : 'rgba(255, 252, 228, 0.34)';
     ctx.beginPath();
-    ctx.arc(x, y, 1.4 + Math.random() * 2.0, 0, Math.PI * 2);
+    ctx.arc(x, y, 1.0 + Math.random() * 1.4, 0, Math.PI * 2);
     ctx.fill();
   }
 
   const map = new THREE.CanvasTexture(c);
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(18, 18);
+  map.repeat.set(14, 14);
   map.colorSpace = THREE.SRGBColorSpace;
 
   const bumpMap = new THREE.CanvasTexture(bc);
   bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(18, 18);
+  bumpMap.repeat.set(14, 14);
 
   return { map, bumpMap };
+}
+
+function createCobblestoneTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  // Warm sandy-moss mortar bed
+  ctx.fillStyle = '#9a936e';
+  ctx.fillRect(0, 0, size, size);
+
+  // Interlocking irregular chamfered flagstone slabs
+  const palette = ['#ddd0b5', '#d0c09f', '#e3d8be', '#c7b898', '#d7ccb2', '#cfc4a6'];
+  const rows = 8;
+  const rowH = size / rows;
+  let seed = 42;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+
+  for (let r = 0; r < rows; r++) {
+    const cols = 5 + (r % 2);
+    const colW = size / cols;
+    const xOffset = (r % 2) * (colW * 0.48);
+    for (let k = -1; k <= cols; k++) {
+      const bx = k * colW + xOffset;
+      const by = r * rowH;
+      const pad = 4.5 + rand() * 3.0;
+      const w = colW - pad * 2;
+      const h = rowH - pad * 2;
+      const j = (n: number) => (rand() - 0.5) * n;
+
+      // Slight beveled polygonal stone slab
+      const pts: Array<[number, number]> = [
+        [bx + pad + 6 + j(4), by + pad + j(3)],
+        [bx + pad + w - 6 + j(4), by + pad + j(3)],
+        [bx + pad + w + j(3), by + pad + 8 + j(3)],
+        [bx + pad + w + j(3), by + pad + h - 8 + j(3)],
+        [bx + pad + w - 6 + j(4), by + pad + h + j(3)],
+        [bx + pad + 6 + j(4), by + pad + h + j(3)],
+        [bx + pad + j(3), by + pad + h - 8 + j(3)],
+        [bx + pad + j(3), by + pad + 8 + j(3)],
+      ];
+
+      ctx.fillStyle = palette[Math.floor(rand() * palette.length)];
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+      ctx.fill();
+
+      // Subtle shaded lower rim & warm sunlit upper bevel
+      ctx.strokeStyle = 'rgba(110, 98, 72, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255, 250, 232, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      ctx.lineTo(pts[1][0], pts[1][1]);
+      ctx.lineTo(pts[2][0] - 4, pts[2][1] + h * 0.25);
+      ctx.lineTo(pts[7][0] + 4, pts[7][1] + h * 0.25);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // Soft mossy flecks along crevices
+  for (let i = 0; i < 180; i++) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(98, 128, 62, 0.24)' : 'rgba(128, 146, 74, 0.2)';
+    ctx.beginPath();
+    ctx.arc(rand() * size, rand() * size, 1.8 + rand() * 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Creates a Genshin/Ghibli-style 3-blade crossed, gently arched curved grass tuft.
+ * Forces upward hemisphere normals so sunlight wraps seamlessly across the entire valley!
+ */
+function createCurvedGrassClumpGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+  const bladeAngles = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3];
+  const segs = 3;
+  let vOffset = 0;
+
+  for (let b = 0; b < bladeAngles.length; b++) {
+    const yaw = bladeAngles[b] + (b % 2) * 0.14;
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const h = 0.58 + (b === 1 ? 0.12 : b === 2 ? -0.06 : 0);
+    const wBase = 0.14;
+    const bend = 0.22 + (b % 2) * 0.08;
+    const offsetX = cosY * 0.055;
+    const offsetZ = sinY * 0.055;
+
+    for (let s = 0; s <= segs; s++) {
+      const t = s / segs;
+      const y = t * h;
+      const curve = t * t * bend;
+      const halfW = wBase * (1 - t * 0.88) * 0.5;
+      const cx = offsetX + cosY * curve;
+      const cz = offsetZ + sinY * curve;
+      const tx = -sinY;
+      const tz = cosY;
+
+      positions.push(
+        cx - tx * halfW, y, cz - tz * halfW,
+        cx + tx * halfW, y, cz + tz * halfW,
+      );
+      uvs.push(0, t, 1, t);
+      // Upward-biased smooth hemisphere normal eliminates harsh black sides
+      normals.push(
+        cosY * 0.18, 0.96, sinY * 0.18,
+        cosY * 0.18, 0.96, sinY * 0.18,
+      );
+
+      if (s < segs) {
+        const i0 = vOffset + s * 2;
+        indices.push(i0, i0 + 1, i0 + 2, i0 + 1, i0 + 3, i0 + 2);
+      }
+    }
+    vOffset += (segs + 1) * 2;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setIndex(indices);
+  return geo;
+}
+
+function isNearMeadowPath(x: number, z: number): boolean {
+  // Central walkway from spawn toward windmill bridge
+  if (Math.abs(x) < 2.2 && z > -26 && z < 28) return true;
+  // Center plaza stone ring inner border
+  const dc = Math.hypot(x, z);
+  if (dc > 7.8 && dc < 10.2) return true;
+  // Branch to west cottage / watchtower & east cottage
+  if (z < 2 && z > -30 && Math.abs(x + z * 0.72 + 12) < 2.0) return true;
+  if (z < 2 && z > -30 && Math.abs(x - z * 0.72 - 10) < 2.0) return true;
+  return false;
 }
 
 /**
@@ -139,6 +286,9 @@ export class MeadowRuinsWorld implements ArcanaWorld {
   private readonly godRays: THREE.Mesh[] = [];
   private readonly floatingIslands: Array<{ group: THREE.Group; baseY: number; phase: number }> = [];
   private readonly floatingRocks: Array<{ mesh: THREE.Mesh; baseY: number; phase: number; rotSpeed: number }> = [];
+  private readonly swayingCanopies: Array<{ obj: THREE.Object3D; phase: number }> = [];
+  private windmillSails: THREE.Group | null = null;
+  private bannerMesh: THREE.Mesh | null = null;
   private readonly pollenPoints: THREE.Points;
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private readonly castShadow: boolean;
@@ -207,26 +357,26 @@ export class MeadowRuinsWorld implements ArcanaWorld {
           vec3 dir = normalize(vWorldDir);
           float h = clamp(dir.y, 0.0, 1.0);
 
-          vec3 zenithDay = vec3(0.08, 0.36, 0.62);
-          vec3 midDay = vec3(0.28, 0.66, 0.82);
-          vec3 horizonDay = vec3(0.88, 0.86, 0.72);
+          vec3 zenithDay = vec3(0.11, 0.46, 0.86);
+          vec3 midDay = vec3(0.32, 0.68, 0.94);
+          vec3 horizonDay = vec3(0.76, 0.91, 0.98);
 
-          vec3 skyCol = mix(horizonDay, midDay, smoothstep(0.0, 0.25, h));
-          skyCol = mix(skyCol, zenithDay, smoothstep(0.22, 0.82, h));
+          vec3 skyCol = mix(horizonDay, midDay, smoothstep(0.0, 0.28, h));
+          skyCol = mix(skyCol, zenithDay, smoothstep(0.24, 0.85, h));
 
           float sunDot = max(dot(dir, uSunDir), 0.0);
-          skyCol += vec3(1.0, 0.9, 0.64) * pow(sunDot, 12.0) * 0.36;
-          skyCol += vec3(1.0, 0.96, 0.84) * smoothstep(0.997, 0.9994, sunDot) * 0.92;
+          skyCol += vec3(1.0, 0.90, 0.66) * pow(sunDot, 18.0) * 0.28;
+          skyCol += vec3(1.0, 0.96, 0.82) * smoothstep(0.997, 0.9994, sunDot) * 0.45;
 
           if (dir.y > 0.02) {
-            vec2 cloudUv = dir.xz / (dir.y + 0.14) * 1.25 + vec2(uTime * 0.007, uTime * 0.002);
-            float n = fbm(cloudUv * 1.85);
-            float cloudMask = smoothstep(0.42, 0.64, n) * smoothstep(0.02, 0.16, dir.y);
-            float light = smoothstep(0.36, 0.74, fbm(cloudUv * 1.85 + uSunDir.xz * 0.26));
-            vec3 cloudShade = vec3(0.52, 0.65, 0.74);
-            vec3 cloudLit = vec3(0.98, 0.94, 0.84);
-            vec3 cloudCol = mix(cloudShade, cloudLit, clamp(light * 0.78 + sunDot * 0.3, 0.0, 1.0));
-            skyCol = mix(skyCol, cloudCol, cloudMask * 0.9);
+            vec2 cloudUv = dir.xz / (dir.y + 0.16) * 1.18 + vec2(uTime * 0.006, uTime * 0.002);
+            float n = fbm(cloudUv * 1.75);
+            float cloudMask = smoothstep(0.42, 0.64, n) * smoothstep(0.02, 0.14, dir.y);
+            float light = smoothstep(0.32, 0.70, fbm(cloudUv * 1.75 + uSunDir.xz * 0.28));
+            vec3 cloudShade = vec3(0.64, 0.78, 0.92);
+            vec3 cloudLit = vec3(1.0, 0.99, 0.95);
+            vec3 cloudCol = mix(cloudShade, cloudLit, clamp(light * 0.82 + sunDot * 0.22, 0.0, 1.0));
+            skyCol = mix(skyCol, cloudCol, cloudMask * 0.90);
           }
 
           // Pitch-dark Crimson Domain Expansion sky transformation
@@ -275,7 +425,7 @@ export class MeadowRuinsWorld implements ArcanaWorld {
         map: rayTex,
         color: 0xfff3c4,
         transparent: true,
-        opacity: 0.085,
+        opacity: 0.036,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
@@ -289,8 +439,8 @@ export class MeadowRuinsWorld implements ArcanaWorld {
     }
     this.disposables.push(rayGeo);
 
-    // 3) Undulating Realistic PBR Meadow Terrain
-    const terrainGeo = new THREE.PlaneGeometry(220, 220, 88, 88);
+    // 3) Undulating Realistic PBR Meadow Terrain (expanded open world)
+    const terrainGeo = new THREE.PlaneGeometry(300, 300, 96, 96);
     terrainGeo.rotateX(-Math.PI / 2);
     const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(posAttr.count * 3);
@@ -304,11 +454,11 @@ export class MeadowRuinsWorld implements ArcanaWorld {
 
       const dist = Math.hypot(x, z);
       if (y < LAKE_WATER_LEVEL + 0.18) {
-        tmpColor.setHex(0xa8a586);
-      } else if (dist > 44) {
-        tmpColor.setHex(0x3a6432);
+        tmpColor.setHex(0xc8bfa0);
+      } else if (dist > 48) {
+        tmpColor.setHex(0x4b8736);
       } else {
-        tmpColor.setHex(y > 1.0 ? 0x72a046 : 0x568b38);
+        tmpColor.setHex(y > 1.0 ? 0x86c44a : 0x62aa3c);
       }
       colors[i * 3] = tmpColor.r;
       colors[i * 3 + 1] = tmpColor.g;
@@ -403,7 +553,59 @@ export class MeadowRuinsWorld implements ArcanaWorld {
     this.root.add(centerRing);
     this.disposables.push(ringMat, centerRingGeo);
 
-    // 5) Lush Swaying Instanced Grass Tufts
+    // Winding hand-painted warm cobblestone walkways connecting spawn -> plaza -> cottages -> windmill
+    const cobbleTex = createCobblestoneTexture();
+    cobbleTex.anisotropy = maxAnisotropy;
+    const pathMat = new THREE.MeshStandardMaterial({
+      map: cobbleTex,
+      roughness: 0.92,
+      metalness: 0.0,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const addCobblePath = (pts: Array<[number, number]>, width: number, repeatLen: number) => {
+      const curve = new THREE.CatmullRomCurve3(pts.map(([x, z]) => new THREE.Vector3(x, 0, z)));
+      const segs = 28;
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      const up = new THREE.Vector3(0, 1, 0);
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const p = curve.getPoint(t);
+        const tan = curve.getTangent(t).normalize();
+        const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+        const lx = p.x - right.x * width * 0.5;
+        const lz = p.z - right.z * width * 0.5;
+        const rx = p.x + right.x * width * 0.5;
+        const rz = p.z + right.z * width * 0.5;
+        positions.push(
+          lx, Math.max(LAKE_WATER_LEVEL + 0.08, getMeadowGroundHeight(lx, lz)) + 0.045, lz,
+          rx, Math.max(LAKE_WATER_LEVEL + 0.08, getMeadowGroundHeight(rx, rz)) + 0.045, rz,
+        );
+        uvs.push(0, t * repeatLen, 1, t * repeatLen);
+        if (i < segs) {
+          const b = i * 2;
+          indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        }
+      }
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      pGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      pGeo.setIndex(indices);
+      pGeo.computeVertexNormals();
+      const mesh = new THREE.Mesh(pGeo, pathMat);
+      mesh.receiveShadow = true;
+      this.root.add(mesh);
+      this.disposables.push(pGeo);
+    };
+    addCobblePath([[0, 27], [0.4, 16], [0, 8], [0, -8], [0, -24]], 3.6, 8);
+    addCobblePath([[-6, -2], [-15, -6], [-23, -10]], 2.6, 4.5);
+    addCobblePath([[6, -2], [14, -10], [22, -23]], 2.6, 5.2);
+    addCobblePath([[-8, -9], [-18, -19], [-28, -30]], 2.4, 5.5);
+    this.disposables.push(cobbleTex, pathMat);
+
+    // 5) Lush Genshin/Ghibli Curved 3-Blade Grass Clumps with Upward-Wrapped Sunlight & Rolling Wind Sheen
     this.grassMat = new THREE.ShaderMaterial({
       side: THREE.DoubleSide,
       uniforms: {
@@ -413,31 +615,42 @@ export class MeadowRuinsWorld implements ArcanaWorld {
       vertexShader: `
         uniform float uTime;
         varying float vHeight;
+        varying float vGust;
         varying vec3 vColor;
         void main() {
           vHeight = uv.y;
           #ifdef USE_INSTANCING_COLOR
             vColor = instanceColor;
           #else
-            vColor = vec3(0.38, 0.68, 0.25);
+            vColor = vec3(0.35, 0.66, 0.24);
           #endif
           vec3 pos = position;
           vec4 wp = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-          float sway = sin(uTime * 1.9 + wp.x * 0.24 + wp.z * 0.2) * 0.2 * (vHeight * vHeight);
+          float broadWave = sin(uTime * 1.45 + wp.x * 0.12 + wp.z * 0.09);
+          float gustPatch = broadWave * 0.5 + 0.5;
+          float flutter = sin(uTime * 3.0 + wp.x * 0.42 + wp.z * 0.36) * 0.06;
+          float sway = (broadWave * 0.21 + flutter) * (vHeight * vHeight);
+          vGust = gustPatch;
           pos.x += sway;
-          pos.z += sway * 0.45;
+          pos.z += sway * 0.6;
           gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(pos, 1.0);
         }
       `,
       fragmentShader: `
         uniform float uDomainDarkness;
         varying float vHeight;
+        varying float vGust;
         varying vec3 vColor;
         void main() {
-          vec3 base = vColor * 0.56;
-          vec3 tip = vColor * 1.18 + vec3(0.06, 0.06, 0.01);
-          vec3 col = mix(base, tip, vHeight);
-          col = mix(col, col * vec3(0.55, 0.16, 0.22), uDomainDarkness * 0.85);
+          // Seamless valley blend: shaded emerald base matching ground -> warm golden-green sunlit tip
+          vec3 base = vColor * 0.78;
+          vec3 mid = vColor * 1.06 + vec3(0.02, 0.05, 0.01);
+          vec3 tip = vColor * 1.24 + vec3(0.10, 0.11, 0.01);
+          vec3 col = mix(base, mid, smoothstep(0.0, 0.52, vHeight));
+          col = mix(col, tip, smoothstep(0.48, 1.0, vHeight));
+          // Sweeping anime sunlight sheen across wind crests
+          col += vec3(0.11, 0.13, 0.02) * smoothstep(0.55, 0.98, vGust) * vHeight;
+          col = mix(col, col * vec3(0.55, 0.15, 0.22), uDomainDarkness * 0.85);
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -464,46 +677,47 @@ export class MeadowRuinsWorld implements ArcanaWorld {
   }
 
   private buildGrassInstances(quality: QualityLevel): THREE.InstancedMesh {
-    const count = quality === 'high' ? 4800 : quality === 'medium' ? 2800 : 1100;
-    const bladeGeo = new THREE.PlaneGeometry(0.11, 0.54, 1, 2);
-    bladeGeo.translate(0, 0.27, 0);
-    const pos = bladeGeo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      if (pos.getY(i) > 0.44) pos.setX(i, 0);
-    }
-    bladeGeo.computeVertexNormals();
+    const count = quality === 'high' ? 6800 : quality === 'medium' ? 4600 : 1800;
+    const clumpGeo = createCurvedGrassClumpGeometry();
 
-    const mesh = new THREE.InstancedMesh(bladeGeo, this.grassMat, count);
+    const mesh = new THREE.InstancedMesh(clumpGeo, this.grassMat, count);
     mesh.frustumCulled = false;
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
     let placed = 0;
     let attempts = 0;
 
-    while (placed < count && attempts < count * 4) {
+    while (placed < count && attempts < count * 5) {
       attempts++;
       const angle = Math.random() * Math.PI * 2;
-      const dist = 3.2 + Math.sqrt(Math.random()) * 44;
+      const dist = 2.6 + Math.sqrt(Math.random()) * 52;
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
+      if (isNearMeadowPath(x, z)) continue;
       const y = getMeadowGroundHeight(x, z);
-      if (y < LAKE_WATER_LEVEL + 0.14) continue;
+      if (y < LAKE_WATER_LEVEL + 0.16) continue;
 
-      dummy.position.set(x, y - 0.04, z);
-      dummy.rotation.set(0, Math.random() * Math.PI, (Math.random() - 0.5) * 0.2);
-      const s = 0.72 + Math.random() * 0.85;
-      dummy.scale.set(s, s * (0.72 + Math.random() * 0.62), s);
+      dummy.position.set(x, y - 0.05, z);
+      dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
+      const s = 0.78 + Math.random() * 0.72;
+      dummy.scale.set(s * (0.95 + Math.random() * 0.3), s * (0.72 + Math.random() * 0.42), s * (0.95 + Math.random() * 0.3));
       dummy.updateMatrix();
       mesh.setMatrixAt(placed, dummy.matrix);
 
-      color.setHSL(0.24 + (Math.random() - 0.5) * 0.04, 0.46 + Math.random() * 0.16, 0.36 + Math.random() * 0.12);
+      // Rich Ghibli sunlit meadow palette with subtle golden & emerald patches
+      const patch = Math.sin(x * 0.14) * Math.cos(z * 0.12);
+      color.setHSL(
+        0.265 + patch * 0.025 + (Math.random() - 0.5) * 0.02,
+        0.48 + Math.random() * 0.12,
+        0.37 + patch * 0.04 + Math.random() * 0.06,
+      );
       mesh.setColorAt(placed, color);
       placed++;
     }
     mesh.count = placed;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    this.disposables.push(bladeGeo);
+    this.disposables.push(clumpGeo);
     return mesh;
   }
 
@@ -735,9 +949,10 @@ export class MeadowRuinsWorld implements ArcanaWorld {
     bumpMap: THREE.CanvasTexture;
     roughnessMap: THREE.CanvasTexture;
   }): void {
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x523927, roughness: 0.94 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x386e2f, roughness: 0.88 });
-    const leafLightMat = new THREE.MeshStandardMaterial({ color: 0x5c963d, roughness: 0.84 });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4f3523, roughness: 0.94 });
+    const leafDarkMat = new THREE.MeshStandardMaterial({ color: 0x2c5a27, roughness: 0.9 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x3f7a32, roughness: 0.86 });
+    const leafLightMat = new THREE.MeshStandardMaterial({ color: 0x6ba642, roughness: 0.82 });
     const rockMat = new THREE.MeshStandardMaterial({
       map: stoneTex.map,
       bumpMap: stoneTex.bumpMap,
@@ -746,46 +961,154 @@ export class MeadowRuinsWorld implements ArcanaWorld {
       roughness: 0.92,
       color: 0x9b9586,
     });
-    const trunkGeo = new THREE.CylinderGeometry(0.32, 0.54, 4.4, 9);
-    const canopyGeo = new THREE.DodecahedronGeometry(2.5, 1);
+    const trunkGeo = new THREE.CylinderGeometry(0.28, 0.56, 4.6, 9);
+    const branchGeo = new THREE.CylinderGeometry(0.11, 0.22, 2.2, 6);
+    const canopyGeo = new THREE.DodecahedronGeometry(2.15, 1);
     const boulderGeo = new THREE.DodecahedronGeometry(1.0, 1);
-    this.disposables.push(trunkMat, leafMat, leafLightMat, rockMat, trunkGeo, canopyGeo, boulderGeo);
+    this.disposables.push(
+      trunkMat, leafDarkMat, leafMat, leafLightMat,
+      rockMat, trunkGeo, branchGeo, canopyGeo, boulderGeo,
+    );
 
+    // 1) Multi-layered swaying stylized trees (dark under-crown + mid + sunlit upper clusters)
     const treeCoords = [
       [-26, -18], [-32, 4], [-28, 22], [27, -14], [34, 6],
       [28, 24], [-38, -28], [38, -26], [-20, 32], [20, 34],
+      [-24, -4], [24, 14],
+    ];
+    const clusterSpecs: Array<[number, number, number, number, number, number, THREE.Material]> = [
+      [0, 4.8, 0, 1.35, 0.78, 1.28, leafDarkMat],
+      [-1.35, 5.15, -0.6, 0.92, 0.72, 0.88, leafMat],
+      [1.3, 5.35, 0.5, 0.88, 0.7, 0.84, leafMat],
+      [0.4, 6.45, 0.25, 0.96, 0.78, 0.92, leafLightMat],
+      [-0.75, 6.1, 0.85, 0.72, 0.6, 0.72, leafLightMat],
     ];
     for (let i = 0; i < treeCoords.length; i++) {
       const [x, z] = treeCoords[i];
       const y = getMeadowGroundHeight(x, z);
       const g = new THREE.Group();
       g.position.set(x, y, z);
-      g.scale.setScalar(0.9 + (i % 3) * 0.24);
+      g.scale.setScalar(0.88 + (i % 3) * 0.22);
+      g.rotation.y = i * 1.1;
 
       const trunk = new THREE.Mesh(trunkGeo, trunkMat);
       trunk.position.y = 2.2;
       trunk.castShadow = this.castShadow;
       g.add(trunk);
 
-      const c1 = new THREE.Mesh(canopyGeo, leafMat);
-      c1.position.set(0, 5.1, 0);
-      c1.scale.set(1.2, 0.82, 1.15);
-      c1.castShadow = this.castShadow;
-      g.add(c1);
+      const bL = new THREE.Mesh(branchGeo, trunkMat);
+      bL.position.set(-0.7, 3.6, 0.2);
+      bL.rotation.z = 0.78;
+      const bR = new THREE.Mesh(branchGeo, trunkMat);
+      bR.position.set(0.68, 3.9, -0.15);
+      bR.rotation.z = -0.68;
+      g.add(bL, bR);
 
-      const c2 = new THREE.Mesh(canopyGeo, leafLightMat);
-      c2.position.set(1.1, 6.2, 0.6);
-      c2.scale.setScalar(0.76);
-      g.add(c2);
-
-      const c3 = new THREE.Mesh(canopyGeo, leafLightMat);
-      c3.position.set(-1.1, 4.7, -0.7);
-      c3.scale.setScalar(0.64);
-      g.add(c3);
-
+      const canopyGroup = new THREE.Group();
+      for (const [cx, cy, cz, sx, sy, sz, mat] of clusterSpecs) {
+        const cm = new THREE.Mesh(canopyGeo, mat);
+        cm.position.set(cx, cy, cz);
+        cm.scale.set(sx, sy, sz);
+        cm.castShadow = this.castShadow;
+        canopyGroup.add(cm);
+      }
+      g.add(canopyGroup);
+      this.swayingCanopies.push({ obj: canopyGroup, phase: i * 0.9 });
       this.root.add(g);
     }
 
+    // 2) Scattered instanced meadow wildflowers
+    const flowerGeo = new THREE.DodecahedronGeometry(0.14, 0);
+    const flowerMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const flowerCount = 260;
+    const flowerMesh = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount);
+    const fDummy = new THREE.Object3D();
+    const fCol = new THREE.Color();
+    const palette = [0xfffbeb, 0xfde047, 0xbae6fd, 0xfbcfe8];
+    let fPlaced = 0;
+    for (let i = 0; i < flowerCount * 2 && fPlaced < flowerCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const d = 5 + Math.sqrt(Math.random()) * 36;
+      const fx = Math.cos(a) * d;
+      const fz = Math.sin(a) * d;
+      const fy = getMeadowGroundHeight(fx, fz);
+      if (fy < LAKE_WATER_LEVEL + 0.16) continue;
+      fDummy.position.set(fx, fy + 0.16, fz);
+      fDummy.scale.set(0.9 + Math.random() * 0.6, 0.55, 0.9 + Math.random() * 0.6);
+      fDummy.rotation.y = Math.random() * Math.PI;
+      fDummy.updateMatrix();
+      flowerMesh.setMatrixAt(fPlaced, fDummy.matrix);
+      fCol.setHex(palette[fPlaced % palette.length]);
+      flowerMesh.setColorAt(fPlaced, fCol);
+      fPlaced++;
+    }
+    flowerMesh.count = fPlaced;
+    flowerMesh.instanceMatrix.needsUpdate = true;
+    if (flowerMesh.instanceColor) flowerMesh.instanceColor.needsUpdate = true;
+    this.root.add(flowerMesh);
+    this.disposables.push(flowerGeo, flowerMat);
+
+    // Watchtower, Half-Timbered Cottage, and Rotating Windmill are now built as
+    // fully sliceable, multi-tier destructible buildings inside DestructionSystem!
+
+    // 3) Lush flowering shrubs framing pathways & courtyard borders (Genshin/Ghibli detail!)
+    const bushCoords: Array<[number, number, number, number]> = [
+      [-11.5, 13.5, 1.15, 0xf9a8d4], [11.2, 12.8, 1.05, 0xfde047],
+      [-15.5, 4.5, 1.25, 0xfef3c7], [16.0, 5.2, 1.2, 0xf9a8d4],
+      [-18.8, -14.5, 1.3, 0xbae6fd], [18.2, -16.0, 1.2, 0xfde047],
+      [-5.6, 17.5, 0.85, 0xfef3c7], [5.8, 18.2, 0.9, 0xf9a8d4],
+      [-23.5, -4.5, 1.15, 0xfde047], [23.2, -20.0, 1.15, 0xf9a8d4],
+    ];
+    const blossomGeo = new THREE.SphereGeometry(0.14, 6, 5);
+    const bushGeo = new THREE.DodecahedronGeometry(0.92, 1);
+    for (const [bx, bz, bs, flowerHex] of bushCoords) {
+      const by = getMeadowGroundHeight(bx, bz);
+      const bg = new THREE.Group();
+      bg.position.set(bx, by + 0.15, bz);
+      const bMain = new THREE.Mesh(bushGeo, leafMat);
+      bMain.scale.set(bs * 1.15, bs * 0.72, bs * 1.05);
+      const bTop = new THREE.Mesh(bushGeo, leafLightMat);
+      bTop.scale.set(bs * 0.72, bs * 0.52, bs * 0.68);
+      bTop.position.set(0.18 * bs, 0.36 * bs, 0.12 * bs);
+      bg.add(bMain, bTop);
+      const flMat = new THREE.MeshBasicMaterial({ color: flowerHex });
+      for (let f = 0; f < 4; f++) {
+        const fa = (f / 4) * Math.PI * 2 + bx;
+        const fl = new THREE.Mesh(blossomGeo, flMat);
+        fl.position.set(Math.cos(fa) * bs * 0.68, 0.34 * bs + (f % 2) * 0.18, Math.sin(fa) * bs * 0.62);
+        bg.add(fl);
+      }
+      this.disposables.push(flMat);
+      this.root.add(bg);
+    }
+    this.disposables.push(blossomGeo, bushGeo);
+
+    // 4) Rustic wooden pasture fences & glowing warm pathway lanterns
+    const fenceMat = new THREE.MeshStandardMaterial({ color: 0x6f4a2e, roughness: 0.92 });
+    const postFGeo = new THREE.BoxGeometry(0.22, 1.32, 0.22);
+    const railFGeo = new THREE.BoxGeometry(3.2, 0.14, 0.1);
+    const lanternGlassMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0 });
+    const lanternBodyGeo = new THREE.BoxGeometry(0.32, 0.42, 0.32);
+    const fenceSegments: Array<[number, number, number]> = [
+      [-6.5, 13.5, 0.28], [6.5, 13.5, -0.28],
+      [-12.2, 7.2, 1.15], [12.2, 7.2, -1.15],
+    ];
+    for (const [fx, fz, rot] of fenceSegments) {
+      const fy = getMeadowGroundHeight(fx, fz);
+      const fg = new THREE.Group();
+      fg.position.set(fx, fy, fz);
+      fg.rotation.y = rot;
+      const pL = new THREE.Mesh(postFGeo, fenceMat); pL.position.set(-1.5, 0.62, 0);
+      const pR = new THREE.Mesh(postFGeo, fenceMat); pR.position.set(1.5, 0.62, 0);
+      const r1 = new THREE.Mesh(railFGeo, fenceMat); r1.position.set(0, 0.48, 0);
+      const r2 = new THREE.Mesh(railFGeo, fenceMat); r2.position.set(0, 0.92, 0);
+      const lamp = new THREE.Mesh(lanternBodyGeo, lanternGlassMat); lamp.position.set(1.5, 1.48, 0);
+      fg.add(pL, pR, r1, r2, lamp);
+      this.root.add(fg);
+    }
+    this.disposables.push(fenceMat, postFGeo, railFGeo, lanternGlassMat, lanternBodyGeo);
+
+    // 5) Foreground moss-dusted boulders
     const boulders = [
       [-18, 12, 1.3], [17, 13, 1.5], [-8, -22, 1.1], [9, -23, 1.2], [-22, -4, 1.6], [22, -2, 1.4],
     ];
@@ -856,6 +1179,16 @@ export class MeadowRuinsWorld implements ArcanaWorld {
     for (const r of this.floatingRocks) {
       r.mesh.position.y = r.baseY + Math.sin(elapsed * 0.85 + r.phase) * 0.45;
       r.mesh.rotation.y += 0.004 * r.rotSpeed * 2;
+    }
+    for (const c of this.swayingCanopies) {
+      c.obj.rotation.z = Math.sin(elapsed * 1.15 + c.phase) * 0.032;
+      c.obj.rotation.x = Math.cos(elapsed * 0.85 + c.phase) * 0.02;
+    }
+    if (this.windmillSails) {
+      this.windmillSails.rotation.z = -elapsed * 0.38;
+    }
+    if (this.bannerMesh) {
+      this.bannerMesh.rotation.y = Math.sin(elapsed * 2.4) * 0.22;
     }
 
     this.pollenPoints.rotation.y = elapsed * 0.015;

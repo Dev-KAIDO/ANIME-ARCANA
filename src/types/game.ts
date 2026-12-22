@@ -151,6 +151,9 @@ export interface HudSnapshot {
   cooldowns: Record<SpellId, number>;
   pillarsRemaining: number;
   totalPillars: number;
+  destructionPct: number;
+  stormIntensity: number;
+  annihilationProgress: number;
   score: number;
   isMuted: boolean;
   isPointerLocked: boolean;

@@ -2,6 +2,7 @@ export interface ArcanaSettings {
   sfxVolume: number; // 0..1
   musicVolume: number; // 0..1
   musicEnabled: boolean;
+  voiceCallouts: boolean;
 }
 
 export interface HandCalibration {
@@ -17,6 +18,7 @@ export const DEFAULT_SETTINGS: ArcanaSettings = {
   sfxVolume: 0.85,
   musicVolume: 0.45,
   musicEnabled: true,
+  voiceCallouts: false,
 };
 
 export const DEFAULT_CALIBRATION: HandCalibration = {
@@ -36,6 +38,8 @@ export function sanitizeSettings(raw: Partial<ArcanaSettings> | null | undefined
     musicVolume: clamp01(raw?.musicVolume ?? DEFAULT_SETTINGS.musicVolume),
     musicEnabled:
       typeof raw?.musicEnabled === 'boolean' ? raw.musicEnabled : DEFAULT_SETTINGS.musicEnabled,
+    voiceCallouts:
+      typeof raw?.voiceCallouts === 'boolean' ? raw.voiceCallouts : DEFAULT_SETTINGS.voiceCallouts,
   };
 }
 

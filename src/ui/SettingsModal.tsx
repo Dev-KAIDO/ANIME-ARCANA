@@ -1,4 +1,4 @@
-import { Eye, Hand, Music, SlidersHorizontal, Volume2, X } from 'lucide-react';
+import { Eye, Hand, Mic, Music, SlidersHorizontal, Volume2, X } from 'lucide-react';
 import type { CameraMode, QualityLevel } from '../types/game';
 import type { ArcanaSettings } from '../utils/settings';
 
@@ -112,6 +112,27 @@ export function SettingsModal({
               }
               className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-emerald-400 disabled:opacity-40"
             />
+          </div>
+
+          <div className="flex items-center justify-between pt-0.5 text-xs">
+            <span className="flex items-center gap-1.5 font-semibold text-slate-200">
+              <Mic className="h-3.5 w-3.5 text-rose-300" />
+              Anime Voice Callouts
+            </span>
+            <button
+              type="button"
+              aria-pressed={settings.voiceCallouts}
+              onClick={() =>
+                onChangeSettings({ ...settings, voiceCallouts: !settings.voiceCallouts })
+              }
+              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold tracking-wide transition-colors ${
+                settings.voiceCallouts
+                  ? 'bg-rose-500/25 text-rose-200 ring-1 ring-rose-400/50'
+                  : 'bg-white/10 text-slate-400'
+              }`}
+            >
+              {settings.voiceCallouts ? 'ON' : 'OFF'}
+            </button>
           </div>
         </div>
 

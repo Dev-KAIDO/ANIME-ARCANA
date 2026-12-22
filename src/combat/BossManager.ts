@@ -25,6 +25,7 @@ export interface CombatEventCallbacks {
     projectilePos: THREE.Vector3,
   ) => 'parry' | 'blocked' | 'hit';
   onImpactFlash: (hexColor: string, durationMs: number, fovKick: number) => void;
+  onBossTelegraph?: () => void;
 }
 
 interface EnemyMinion {
@@ -65,6 +66,30 @@ interface ShockwaveTelegraph {
   hitDone: boolean;
 }
 
+interface AoeWarningCircle {
+  group: THREE.Group;
+  outerRing: THREE.Mesh;
+  innerDisc: THREE.Mesh;
+  outerMat: THREE.MeshBasicMaterial;
+  innerMat: THREE.MeshBasicMaterial;
+  center: THREE.Vector3;
+  radius: number;
+  age: number;
+  duration: number;
+  damage: number;
+  colorHex: number;
+  kind: 'slam' | 'barrage' | 'slice';
+}
+
+interface DefeatBurst {
+  points: THREE.Points;
+  geo: THREE.BufferGeometry;
+  mat: THREE.PointsMaterial;
+  velocities: Float32Array;
+  age: number;
+  duration: number;
+}
+
 function makeFresnelAuraMat(colorHex: number, opacity = 0.55): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -79,7 +104,9 @@ function makeFresnelAuraMat(colorHex: number, opacity = 0.55): THREE.ShaderMater
     vertexShader: /* glsl */ `
       varying vec3 vNormal;
       varying vec3 vViewDir;
+      varying vec3 vLocalPos;
       void main() {
+        vLocalPos = position;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         vNormal = normalize(normalMatrix * normal);
         vViewDir = normalize(-mv.xyz);
@@ -92,10 +119,12 @@ function makeFresnelAuraMat(colorHex: number, opacity = 0.55): THREE.ShaderMater
       uniform float uTime;
       varying vec3 vNormal;
       varying vec3 vViewDir;
+      varying vec3 vLocalPos;
       void main() {
-        float fres = pow(1.0 - max(dot(vNormal, vViewDir), 0.0), 2.4);
-        float pulse = 0.85 + 0.15 * sin(uTime * 5.0);
-        gl_FragColor = vec4(uColor * (1.2 + fres), fres * uOpacity * pulse);
+        float fres = pow(1.0 - max(dot(vNormal, vViewDir), 0.0), 3.1);
+        float wave = 0.72 + 0.28 * sin(vLocalPos.y * 3.8 - uTime * 7.2 + vLocalPos.x * 2.1);
+        float pulse = 0.82 + 0.18 * sin(uTime * 5.2);
+        gl_FragColor = vec4(uColor * (1.25 + fres * 0.9), fres * uOpacity * pulse * wave);
       }
     `,
   });
@@ -111,6 +140,7 @@ export class BossManager {
   private auraMesh: THREE.Mesh | null = null;
   private auraMat: THREE.ShaderMaterial | null = null;
   private ringMeshes: THREE.Object3D[] = [];
+  private cloakStrips: THREE.Mesh[] = [];
   private leftArm: THREE.Object3D | null = null;
   private rightArm: THREE.Object3D | null = null;
   private bodyMat: THREE.MeshStandardMaterial | null = null;
@@ -126,21 +156,31 @@ export class BossManager {
   private attackTimer = 2.0;
   private telegraphTimer = 0;
   private hitFlashTimer = 0;
+  private staggerTimer = 0;
+  private defeatTimer = 0;
   private strafeAngle = 0;
   private dashVel = new THREE.Vector3();
+  private knockbackVel = new THREE.Vector3();
+  private pendingAttackPos = new THREE.Vector3();
 
   private minions: EnemyMinion[] = [];
   private projectiles: EnemyProjectile[] = [];
   private shockwaves: ShockwaveTelegraph[] = [];
+  private warnings: AoeWarningCircle[] = [];
+  private defeatBurst: DefeatBurst | null = null;
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
   private readonly sharedProjGeo = new THREE.OctahedronGeometry(0.62, 1);
   private readonly sharedRingGeo = new THREE.RingGeometry(0.85, 1.0, 48);
+  private readonly sharedWarnRingGeo = new THREE.RingGeometry(0.88, 1.0, 48);
+  private readonly sharedWarnDiscGeo = new THREE.CircleGeometry(1.0, 36);
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpWeakPos = new THREE.Vector3();
 
   constructor() {
     this.sharedRingGeo.rotateX(-Math.PI / 2);
+    this.sharedWarnRingGeo.rotateX(-Math.PI / 2);
+    this.sharedWarnDiscGeo.rotateX(-Math.PI / 2);
   }
 
   public isActive(): boolean {
@@ -269,8 +309,11 @@ export class BossManager {
     this.attackTimer = 1.9;
     this.telegraphTimer = 0;
     this.hitFlashTimer = 0;
+    this.staggerTimer = 0;
+    this.defeatTimer = 0;
     this.strafeAngle = 0;
     this.dashVel.set(0, 0, 0);
+    this.knockbackVel.set(0, 0, 0);
 
     const gy = groundFn(this.spec.spawnPos[0], this.spec.spawnPos[2]);
     this.bossBaseY = gy + this.spec.spawnPos[1];
@@ -283,6 +326,7 @@ export class BossManager {
     this.auraMesh = built.auraMesh;
     this.auraMat = built.auraMat;
     this.ringMeshes = built.rings;
+    this.cloakStrips = built.cloakStrips;
     this.leftArm = built.leftArm;
     this.rightArm = built.rightArm;
     this.bodyMat = built.bodyMat;
@@ -345,9 +389,12 @@ export class BossManager {
     this.auraMesh = null;
     this.auraMat = null;
     this.ringMeshes = [];
+    this.cloakStrips = [];
     this.leftArm = null;
     this.rightArm = null;
     this.bodyMat = null;
+    this.staggerTimer = 0;
+    this.defeatTimer = 0;
 
     for (const m of this.minions) this.root.remove(m.group);
     this.minions = [];
@@ -360,6 +407,20 @@ export class BossManager {
       s.mat.dispose();
     }
     this.shockwaves = [];
+
+    for (const w of this.warnings) {
+      this.root.remove(w.group);
+      w.outerMat.dispose();
+      w.innerMat.dispose();
+    }
+    this.warnings = [];
+
+    if (this.defeatBurst) {
+      this.root.remove(this.defeatBurst.points);
+      this.defeatBurst.geo.dispose();
+      this.defeatBurst.mat.dispose();
+      this.defeatBurst = null;
+    }
 
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;
@@ -745,7 +806,69 @@ export class BossManager {
       );
     }
 
-    return { group, fallbackGroup, weakPoint, auraMesh, auraMat: cleanAuraMat, rings, leftArm, rightArm, bodyMat };
+    // Flowing dark energy cloak strips & weapon/wing aura trail ribbons (anime silhouette depth)
+    const cloakStrips: THREE.Mesh[] = [];
+    const cloakGeo = new THREE.PlaneGeometry(1.15, spec.bodyHeight * 0.72, 1, 3);
+    cloakGeo.translate(0, -spec.bodyHeight * 0.34, 0);
+    const cloakDarkMat = new THREE.MeshBasicMaterial({
+      color: spec.id === 'sky_calamity' ? 0x1e293b : 0x0b0814,
+      transparent: true,
+      opacity: 0.56,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const cloakGlowMat = new THREE.MeshBasicMaterial({
+      color: spec.accentHex,
+      transparent: true,
+      opacity: 0.28,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 5; i++) {
+      const strip = new THREE.Mesh(cloakGeo, i % 2 === 0 ? cloakDarkMat : cloakGlowMat);
+      strip.position.set((i - 2) * 0.92, spec.bodyHeight * 0.62, -1.05 - Math.abs(i - 2) * 0.18);
+      strip.rotation.x = 0.22;
+      fallbackGroup.add(strip);
+      cloakStrips.push(strip);
+    }
+    this.disposables.push(cloakGeo, cloakDarkMat, cloakGlowMat);
+
+    // Subtle energy trail crescents mounted on arms/wings
+    const trailGeo = new THREE.TorusGeometry(spec.id === 'stone_colossus' ? 1.8 : 2.9, 0.08, 6, 20, Math.PI * 0.9);
+    const trailMat = new THREE.MeshBasicMaterial({
+      color: spec.secondaryHex,
+      transparent: true,
+      opacity: 0.48,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    if (leftArm) {
+      const tl = new THREE.Mesh(trailGeo, trailMat);
+      tl.position.set(-1.1, -1.2, -0.3);
+      tl.rotation.z = 1.9;
+      leftArm.add(tl);
+    }
+    if (rightArm) {
+      const tr = new THREE.Mesh(trailGeo, trailMat);
+      tr.position.set(1.1, -1.2, -0.3);
+      tr.rotation.z = 0.35;
+      rightArm.add(tr);
+    }
+    this.disposables.push(trailGeo, trailMat);
+
+    return {
+      group,
+      fallbackGroup,
+      weakPoint,
+      auraMesh,
+      auraMat: cleanAuraMat,
+      rings,
+      cloakStrips,
+      leftArm,
+      rightArm,
+      bodyMat,
+    };
   }
 
   private spawnMinionWave(count: number, groundFn: (x: number, z: number) => number): void {
@@ -814,7 +937,16 @@ export class BossManager {
         const isWeakPoint = wpDist <= blastRadius + this.spec.weakPointRadius * 0.95;
         const { amount, isCrit } = computeHitDamage(baseDamage, isWeakPoint, this.phase === 2);
         this.bossHp = Math.max(0, this.bossHp - amount);
-        this.hitFlashTimer = 0.12;
+        this.hitFlashTimer = 0.14;
+
+        // Stagger / knockback reaction on crit or heavy blast
+        const pushDir = this.bossPos.clone().sub(center).setY(0);
+        if (pushDir.lengthSq() > 0.01) {
+          pushDir.normalize();
+          const strength = isCrit ? 11.5 : 5.2;
+          this.knockbackVel.addScaledVector(pushDir, strength);
+        }
+        this.staggerTimer = Math.max(this.staggerTimer, isCrit ? 0.38 : 0.16);
 
         const popupPos = isWeakPoint ? this.tmpWeakPos.clone() : bodyCenter.clone();
         popupPos.y += 0.9;
@@ -831,18 +963,19 @@ export class BossManager {
         if (killed) {
           this.activeGlbRig?.playAnimation(['defeat', 'death', 'die'], false, 0.1);
           this.alive = false;
-          this.bossGroup.visible = false;
+          this.defeatTimer = 1.5;
           this.clearAllMinions();
-          callbacks.onImpactFlash(this.spec.accentColor, 120, 9);
+          this.spawnDefeatDisintegration(this.bossPos.clone().setY(this.bossPos.y + this.spec.bodyHeight * 0.5));
+          callbacks.onImpactFlash(this.spec.accentColor, 260, 12);
         } else if (shouldEnterPhase2(this.bossHp, this.bossMaxHp, this.phase === 2)) {
           this.phase = 2;
           this.activeGlbRig?.playAnimation(['roar', 'stagger', 'hit'], false, 0.12);
           if (this.auraMat) {
             this.auraMat.uniforms.uColor.value.setHex(0xff2a55);
-            this.auraMat.uniforms.uOpacity.value = 0.85;
+            this.auraMat.uniforms.uOpacity.value = 0.72;
           }
           callbacks.onBossPhase2();
-          callbacks.onImpactFlash('#ff2a55', 95, 7);
+          callbacks.onImpactFlash('#ff2a55', 110, 8);
           this.spawnMinionWave(3, groundFn);
         }
       }
@@ -922,6 +1055,89 @@ export class BossManager {
     });
   }
 
+  private spawnAoeWarning(
+    pos: THREE.Vector3,
+    radius: number,
+    damage: number,
+    colorHex: number,
+    kind: 'slam' | 'barrage' | 'slice',
+    duration = 1.2,
+  ): void {
+    const group = new THREE.Group();
+    group.position.set(pos.x, pos.y + 0.14, pos.z);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.24,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const outerRing = new THREE.Mesh(this.sharedWarnRingGeo, outerMat);
+    outerRing.scale.setScalar(radius);
+    const innerDisc = new THREE.Mesh(this.sharedWarnDiscGeo, innerMat);
+    innerDisc.scale.setScalar(0.05);
+    group.add(outerRing, innerDisc);
+    this.root.add(group);
+    this.warnings.push({
+      group,
+      outerRing,
+      innerDisc,
+      outerMat,
+      innerMat,
+      center: pos.clone(),
+      radius,
+      age: 0,
+      duration,
+      damage,
+      colorHex,
+      kind,
+    });
+  }
+
+  private spawnDefeatDisintegration(center: THREE.Vector3): void {
+    if (this.defeatBurst) {
+      this.root.remove(this.defeatBurst.points);
+      this.defeatBurst.geo.dispose();
+      this.defeatBurst.mat.dispose();
+    }
+    const count = 64;
+    const positions = new Float32Array(count * 3);
+    const velocities = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.random() * 2.4;
+      positions[i * 3] = center.x + Math.cos(a) * r;
+      positions[i * 3 + 1] = center.y + (Math.random() - 0.5) * 5.2;
+      positions[i * 3 + 2] = center.z + Math.sin(a) * r;
+      const spd = 2.6 + Math.random() * 6.4;
+      velocities[i * 3] = Math.cos(a) * spd;
+      velocities[i * 3 + 1] = 2.4 + Math.random() * 5.2;
+      velocities[i * 3 + 2] = Math.sin(a) * spd;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: this.spec.accentHex,
+      size: 0.72,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const points = new THREE.Points(geo, mat);
+    this.root.add(points);
+    this.defeatBurst = { points, geo, mat, velocities, age: 0, duration: 1.5 };
+  }
+
   public update(
     dt: number,
     elapsed: number,
@@ -932,6 +1148,49 @@ export class BossManager {
   ): void {
     if (!this.active) return;
     const simDt = domainSlowActive ? dt * 0.52 : dt;
+
+    // 0. Dramatic Slow-Mo Defeat Disintegration sequence
+    if (!this.alive && this.defeatTimer > 0 && this.bossGroup) {
+      this.defeatTimer = Math.max(0, this.defeatTimer - dt * 0.65);
+      const frac = this.defeatTimer / 1.5;
+      this.bossGroup.position.y += dt * 1.4;
+      this.bossGroup.position.x += Math.sin(elapsed * 42) * dt * 1.8 * frac;
+      this.bossGroup.scale.set(
+        THREE.MathUtils.lerp(0.18, 1.0, frac),
+        THREE.MathUtils.lerp(0.08, 1.0, frac),
+        THREE.MathUtils.lerp(0.18, 1.0, frac),
+      );
+      this.bossGroup.rotation.y += dt * 2.2 * (1 - frac + 0.3);
+      if (this.bodyMat) {
+        this.bodyMat.emissive.setHex(this.spec.accentHex);
+        this.bodyMat.emissiveIntensity = 1.6 * frac;
+      }
+      if (this.defeatTimer <= 0) {
+        this.bossGroup.visible = false;
+        this.bossGroup.scale.setScalar(1);
+      }
+    }
+    if (this.defeatBurst) {
+      this.defeatBurst.age += dt;
+      const t = Math.min(1, this.defeatBurst.age / this.defeatBurst.duration);
+      const attr = this.defeatBurst.geo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < attr.count; i++) {
+        attr.setXYZ(
+          i,
+          attr.getX(i) + this.defeatBurst.velocities[i * 3] * dt * 0.65,
+          attr.getY(i) + this.defeatBurst.velocities[i * 3 + 1] * dt * 0.65,
+          attr.getZ(i) + this.defeatBurst.velocities[i * 3 + 2] * dt * 0.65,
+        );
+      }
+      attr.needsUpdate = true;
+      this.defeatBurst.mat.opacity = (1 - t) * 0.95;
+      if (t >= 1) {
+        this.root.remove(this.defeatBurst.points);
+        this.defeatBurst.geo.dispose();
+        this.defeatBurst.mat.dispose();
+        this.defeatBurst = null;
+      }
+    }
 
     // 1. Update Boss AI & Animations
     if (this.alive && this.bossGroup) {
@@ -944,6 +1203,8 @@ export class BossManager {
       this.bossPos.z = THREE.MathUtils.lerp(this.bossPos.z, targetZ, simDt * (this.spec.moveSpeed * 0.16));
       this.bossPos.addScaledVector(this.dashVel, simDt);
       this.dashVel.multiplyScalar(Math.max(0, 1 - simDt * 4));
+      this.bossPos.addScaledVector(this.knockbackVel, simDt);
+      this.knockbackVel.multiplyScalar(Math.max(0, 1 - simDt * 6.5));
 
       const groundY = groundFn(this.bossPos.x, this.bossPos.z);
       const hover =
@@ -954,6 +1215,21 @@ export class BossManager {
 
       this.bossGroup.position.copy(this.bossPos);
       this.bossGroup.lookAt(playerPos.x, this.bossPos.y, playerPos.z);
+
+      // Stagger recoil tilt on critical / heavy hits
+      if (this.staggerTimer > 0) {
+        this.staggerTimer = Math.max(0, this.staggerTimer - dt);
+        const s = this.staggerTimer / 0.38;
+        this.bossGroup.rotation.x -= s * 0.24;
+        this.bossGroup.position.x += Math.sin(elapsed * 60) * s * 0.26;
+      }
+
+      // Animate flowing energy cloak strips
+      for (let i = 0; i < this.cloakStrips.length; i++) {
+        const strip = this.cloakStrips[i];
+        strip.rotation.x = 0.22 + Math.sin(elapsed * 4.4 + i * 0.85) * (this.phase === 2 ? 0.26 : 0.14);
+        strip.rotation.z = Math.cos(elapsed * 3.1 + i * 1.1) * 0.1;
+      }
 
       // Animate wings / arms & halo rings (or loaded GLB mixer)
       this.activeGlbRig?.update(simDt);
@@ -969,7 +1245,7 @@ export class BossManager {
         this.auraMat.uniforms.uTime.value = elapsed;
       }
       if (this.weakPointMesh) {
-        const pulse = this.telegraphTimer > 0 ? 1.42 : 1.0 + Math.sin(elapsed * 5.0) * 0.12;
+        const pulse = this.telegraphTimer > 0 ? 1.48 : 1.0 + Math.sin(elapsed * 5.0) * 0.12;
         this.weakPointMesh.scale.setScalar(pulse);
         this.weakPointMesh.rotation.y += simDt * 2.8;
       }
@@ -979,29 +1255,65 @@ export class BossManager {
         if (this.hitFlashTimer > 0) {
           this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
           this.bodyMat.emissive.setHex(0xffffff);
-          this.bodyMat.emissiveIntensity = 0.65;
+          this.bodyMat.emissiveIntensity = 0.72;
         } else if (this.phase === 2) {
           this.bodyMat.emissive.setHex(0x6b0b22);
-          this.bodyMat.emissiveIntensity = 0.55;
+          this.bodyMat.emissiveIntensity = 0.58;
         } else {
           this.bodyMat.emissive.setHex(this.spec.id === 'cursed_sovereign' ? 0x2d0618 : 0x000000);
-          this.bodyMat.emissiveIntensity = 0.38;
+          this.bodyMat.emissiveIntensity = 0.4;
         }
       }
 
-      // Telegraph & Attack Cycle
+      // Telegraph & 1.2s AoE Magic Warning Circle Cycle
       if (this.telegraphTimer > 0) {
         this.telegraphTimer -= simDt;
         if (this.telegraphTimer <= 0) {
-          this.fireBossAttack(playerPos, callbacks);
+          this.fireBossAttack(this.pendingAttackPos.clone(), callbacks);
           this.attackTimer =
             this.phase === 2 ? this.spec.attackCooldownP2 : this.spec.attackCooldownP1;
         }
       } else {
         this.attackTimer -= simDt;
         if (this.attackTimer <= 0) {
-          this.telegraphTimer = 0.65;
+          this.telegraphTimer = 1.2;
+          this.pendingAttackPos.copy(playerPos);
+          const col = this.phase === 2 ? 0xff3b5c : this.spec.accentHex;
+          const warnPos =
+            this.spec.id === 'stone_colossus'
+              ? new THREE.Vector3(this.bossPos.x, groundFn(this.bossPos.x, this.bossPos.z), this.bossPos.z)
+              : new THREE.Vector3(playerPos.x, groundFn(playerPos.x, playerPos.z), playerPos.z);
+          const warnRadius = this.spec.id === 'stone_colossus' ? 11.5 : 6.8;
+          this.spawnAoeWarning(
+            warnPos,
+            warnRadius,
+            this.spec.projectileDamage + 4,
+            col,
+            this.spec.id === 'stone_colossus' ? 'slam' : this.spec.id === 'cursed_sovereign' ? 'slice' : 'barrage',
+            1.2,
+          );
+          callbacks.onBossTelegraph?.();
         }
+      }
+    }
+
+    // 1b. Update AoE Magic Warning Circles on the Ground
+    for (let i = this.warnings.length - 1; i >= 0; i--) {
+      const w = this.warnings[i];
+      w.age += simDt;
+      const t = Math.min(1, w.age / w.duration);
+      w.innerDisc.scale.setScalar(Math.max(0.05, w.radius * t));
+      w.outerRing.rotation.y += dt * (2.2 + t * 4.5);
+      w.innerMat.opacity = 0.14 + t * 0.42;
+      w.outerMat.opacity = t > 0.78 ? 0.65 + Math.sin(elapsed * 42) * 0.35 : 0.85;
+      if (t >= 1) {
+        if (w.kind !== 'slam') {
+          this.spawnShockwave(w.center, w.radius + 1.8, w.damage, w.colorHex);
+        }
+        this.root.remove(w.group);
+        w.outerMat.dispose();
+        w.innerMat.dispose();
+        this.warnings.splice(i, 1);
       }
     }
 
@@ -1181,5 +1493,7 @@ export class BossManager {
     this.bossGlbRigs.clear();
     this.sharedProjGeo.dispose();
     this.sharedRingGeo.dispose();
+    this.sharedWarnRingGeo.dispose();
+    this.sharedWarnDiscGeo.dispose();
   }
 }

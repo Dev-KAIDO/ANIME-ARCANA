@@ -1,17 +1,17 @@
 import type { PillarCollider, PlatformCollider, UpdraftZone } from '../types/game';
 
-export const ARENA_RADIUS = 56;
+export const ARENA_RADIUS = 92;
 export const PLAYER_EYE_HEIGHT = 1.65;
 export const PLAYER_RADIUS = 0.55;
 export const GRAVITY = 26;
-export const JUMP_VELOCITY = 10.6;
-export const DOUBLE_JUMP_VELOCITY = 9.8;
-export const MOVE_SPEED = 10.5;
-export const DASH_SPEED = 26.0;
-export const DASH_DURATION = 0.22;
-export const DASH_COOLDOWN = 0.95;
-export const COYOTE_TIME = 0.11;
-export const JUMP_BUFFER_TIME = 0.12;
+export const JUMP_VELOCITY = 11.2;
+export const DOUBLE_JUMP_VELOCITY = 10.4;
+export const MOVE_SPEED = 13.2;
+export const DASH_SPEED = 32.0;
+export const DASH_DURATION = 0.2;
+export const DASH_COOLDOWN = 0.62;
+export const COYOTE_TIME = 0.12;
+export const JUMP_BUFFER_TIME = 0.14;
 
 export interface PlayerState {
   x: number;
@@ -169,7 +169,7 @@ export function stepPlayerPhysics(
     state.vx = state.dashDirX * DASH_SPEED;
     state.vz = state.dashDirZ * DASH_SPEED;
   } else {
-    const accel = state.grounded ? 16 : 7.5;
+    const accel = state.grounded ? 24 : 11;
     const blend = 1 - Math.exp(-accel * clampedDt);
     const targetVx = wishX * MOVE_SPEED;
     const targetVz = wishZ * MOVE_SPEED;

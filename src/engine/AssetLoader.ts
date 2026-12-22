@@ -17,6 +17,7 @@ export interface FingerBoneChain {
 }
 
 export interface HandBoneMap {
+  wrists: { left: THREE.Bone | null; right: THREE.Bone | null };
   left: [FingerBoneChain, FingerBoneChain, FingerBoneChain, FingerBoneChain, FingerBoneChain];
   right: [FingerBoneChain, FingerBoneChain, FingerBoneChain, FingerBoneChain, FingerBoneChain];
   hasAnyBone: boolean;
@@ -79,6 +80,7 @@ function matchPhalanx(name: string): 'proximal' | 'intermediate' | 'distal' | nu
  */
 export function extractHandBones(root: THREE.Object3D): HandBoneMap {
   const map: HandBoneMap = {
+    wrists: { left: null, right: null },
     left: [EMPTY_CHAIN(), EMPTY_CHAIN(), EMPTY_CHAIN(), EMPTY_CHAIN(), EMPTY_CHAIN()],
     right: [EMPTY_CHAIN(), EMPTY_CHAIN(), EMPTY_CHAIN(), EMPTY_CHAIN(), EMPTY_CHAIN()],
     hasAnyBone: false,
@@ -88,8 +90,16 @@ export function extractHandBones(root: THREE.Object3D): HandBoneMap {
     if (!(obj as THREE.Bone).isBone) return;
     const bone = obj as THREE.Bone;
     const side = matchSide(bone.name);
+    if (!side) return;
     const fIdx = matchFingerIndex(bone.name);
-    if (!side || fIdx < 0) return;
+    if (fIdx < 0) {
+      const lower = bone.name.toLowerCase();
+      if ((lower.includes('wrist') || lower.includes('hand')) && !map.wrists[side]) {
+        map.wrists[side] = bone;
+        map.hasAnyBone = true;
+      }
+      return;
+    }
 
     const phalanx = matchPhalanx(bone.name);
     const chain = map[side][fIdx];

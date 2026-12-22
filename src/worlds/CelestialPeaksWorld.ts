@@ -196,7 +196,17 @@ function buildCraggyIsland(
   disposables: Array<{ dispose: () => void }>,
 ): THREE.Group {
   const grp = new THREE.Group();
-  const baseGeo = new THREE.DodecahedronGeometry(1.0, 1);
+  const baseGeo = new THREE.DodecahedronGeometry(1.0, 2);
+  // Subtle organic FBM-like crag displacement so karst spires look rugged & natural
+  const bPos = baseGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < bPos.count; i++) {
+    const vx = bPos.getX(i);
+    const vy = bPos.getY(i);
+    const vz = bPos.getZ(i);
+    const n = 1 + 0.16 * Math.sin(vx * 3.1 + seed) * Math.cos(vy * 4.2 - seed) + 0.08 * Math.sin(vz * 5.7 + vy * 2.1);
+    bPos.setXYZ(i, vx * n, vy * n, vz * n);
+  }
+  baseGeo.computeVertexNormals();
   disposables.push(baseGeo);
 
   // Sculpted jagged karst layers (NO upside-down ice-cream cone!)
@@ -276,26 +286,26 @@ export class CelestialPeaksWorld implements ArcanaWorld {
         void main() {
           vec3 d = normalize(vDir);
           float h = clamp(d.y * 0.85 + 0.12, 0.0, 1.0);
-          vec3 zenith = vec3(0.14, 0.36, 0.68);
-          vec3 mid = vec3(0.46, 0.68, 0.82);
-          vec3 horizon = vec3(0.98, 0.76, 0.48);
+          vec3 zenith = vec3(0.11, 0.28, 0.56);
+          vec3 mid = vec3(0.36, 0.55, 0.72);
+          vec3 horizon = vec3(0.84, 0.62, 0.38);
           vec3 col = mix(horizon, mid, smoothstep(0.0, 0.34, h));
           col = mix(col, zenith, smoothstep(0.28, 0.84, h));
 
           // Painterly sunlit cumulus clouds with warm under-shadows
           if (d.y > -0.05) {
             vec2 uv = d.xz / (abs(d.y) + 0.24) * 1.35 + vec2(uTime * 0.005, 0.0);
-            float cl = smoothstep(0.38, 0.74, fbm(uv));
+            float cl = smoothstep(0.4, 0.76, fbm(uv));
             float shade = fbm(uv + vec2(0.18, 0.12));
-            vec3 cloudCol = mix(vec3(0.76, 0.72, 0.68), vec3(1.0, 0.94, 0.82), smoothstep(0.35, 0.78, shade));
-            col = mix(col, cloudCol, cl * 0.72 * smoothstep(-0.04, 0.22, d.y));
+            vec3 cloudCol = mix(vec3(0.58, 0.54, 0.52), vec3(0.88, 0.78, 0.66), smoothstep(0.35, 0.78, shade));
+            col = mix(col, cloudCol, cl * 0.68 * smoothstep(-0.04, 0.22, d.y));
           }
 
-          // Radiant golden sun disc breaking over mountain spire
-          vec3 sunDir = normalize(vec3(0.48, 0.36, -0.8));
+          // Warm restrained golden sun disc (no blinding white flare)
+          vec3 sunDir = normalize(vec3(0.55, 0.38, -0.76));
           float sun = dot(d, sunDir);
-          col += vec3(1.0, 0.82, 0.48) * pow(max(sun, 0.0), 10.0) * 0.48;
-          col += vec3(1.0, 0.96, 0.85) * smoothstep(0.9965, 0.9992, sun) * 0.85;
+          col += vec3(0.95, 0.68, 0.36) * pow(max(sun, 0.0), 18.0) * 0.26;
+          col += vec3(1.0, 0.88, 0.66) * smoothstep(0.9975, 0.9994, sun) * 0.42;
 
           // Crimson Domain pitch-dark red void shift
           vec3 domainCol = mix(vec3(0.28, 0.015, 0.05), vec3(0.015, 0.002, 0.008), smoothstep(0.0, 0.65, h));
@@ -514,29 +524,50 @@ export class CelestialPeaksWorld implements ArcanaWorld {
       });
     }
 
-    // Helper: Build iconic Vermilion Torii Gate
+    // Helper: Build iconic Vermilion Torii Gate with authentic curved upturned kasagi lintel
     const buildTorii = (scale = 1): THREE.Group => {
       const g = new THREE.Group();
-      const postGeo = new THREE.CylinderGeometry(0.32, 0.4, 8.2, 10);
-      const topBeamGeo = new THREE.BoxGeometry(10.6, 0.65, 0.9);
-      const lowerBeamGeo = new THREE.BoxGeometry(8.4, 0.42, 0.55);
-      const capGeo = new THREE.BoxGeometry(11.4, 0.25, 1.15);
-      this.disposables.push(postGeo, topBeamGeo, lowerBeamGeo, capGeo);
+      const postGeo = new THREE.CylinderGeometry(0.32, 0.42, 8.2, 12);
+      const footingGeo = new THREE.CylinderGeometry(0.52, 0.62, 1.15, 12);
+      const lowerBeamGeo = new THREE.BoxGeometry(8.6, 0.44, 0.56);
+
+      // Swept curved kasagi beam profile (upturned Japanese shrine ends)
+      const kShape = new THREE.Shape();
+      kShape.moveTo(-5.8, 0.45);
+      kShape.quadraticCurveTo(0, -0.35, 5.8, 0.45);
+      kShape.lineTo(5.6, -0.25);
+      kShape.quadraticCurveTo(0, -0.92, -5.6, -0.25);
+      kShape.closePath();
+      const kasagiGeo = new THREE.ExtrudeGeometry(kShape, { depth: 0.92, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.05, bevelSegments: 2 });
+      kasagiGeo.translate(0, 0, -0.46);
+
+      const cShape = new THREE.Shape();
+      cShape.moveTo(-6.2, 0.66);
+      cShape.quadraticCurveTo(0, -0.14, 6.2, 0.66);
+      cShape.lineTo(6.05, 0.36);
+      cShape.quadraticCurveTo(0, -0.42, -6.05, 0.36);
+      cShape.closePath();
+      const capGeo = new THREE.ExtrudeGeometry(cShape, { depth: 1.16, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 2 });
+      capGeo.translate(0, 0, -0.58);
+
+      this.disposables.push(postGeo, footingGeo, lowerBeamGeo, kasagiGeo, capGeo);
 
       for (const s of [-1, 1]) {
         const post = new THREE.Mesh(postGeo, vermilionMat);
         post.position.set(s * 3.1, 4.1, 0);
         post.castShadow = castShadow;
-        g.add(post);
+        const foot = new THREE.Mesh(footingGeo, roofTileMat);
+        foot.position.set(s * 3.1, 0.56, 0);
+        g.add(post, foot);
       }
-      const kasagi = new THREE.Mesh(topBeamGeo, vermilionMat);
-      kasagi.position.y = 8.0;
+      const kasagi = new THREE.Mesh(kasagiGeo, vermilionMat);
+      kasagi.position.y = 8.42;
       const cap = new THREE.Mesh(capGeo, roofTileMat);
-      cap.position.y = 8.42;
+      cap.position.y = 8.58;
       const nuki = new THREE.Mesh(lowerBeamGeo, vermilionMat);
-      nuki.position.y = 6.2;
-      const plaque = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.35, 0.2), goldMat);
-      plaque.position.set(0, 7.1, 0.12);
+      nuki.position.y = 6.25;
+      const plaque = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.38, 0.22), goldMat);
+      plaque.position.set(0, 7.15, 0.12);
       g.add(kasagi, cap, nuki, plaque);
       this.disposables.push(plaque.geometry);
       g.scale.setScalar(scale);

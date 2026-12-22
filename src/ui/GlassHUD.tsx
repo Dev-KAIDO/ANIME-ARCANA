@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Camera,
@@ -72,11 +72,37 @@ export function GlassHUD({
 }: GlassHUDProps) {
   const pipCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const lastMilestoneRef = useRef(0);
+  const [milestoneToast, setMilestoneToast] = useState<{ pct: number; label: string; color: string } | null>(null);
 
   useEffect(() => {
     onMountPipRefs(pipCanvasRef.current, videoRef.current);
     return () => onMountPipRefs(null, null);
   }, [onMountPipRefs]);
+
+  useEffect(() => {
+    const pct = hud.destructionPct;
+    if (pct === 0) {
+      lastMilestoneRef.current = 0;
+      setMilestoneToast(null);
+      return;
+    }
+    const milestones: Array<{ threshold: number; label: string; color: string }> = [
+      { threshold: 100, label: 'ANNIHILATED', color: '#fb7185' },
+      { threshold: 75, label: 'RUINED', color: '#f97316' },
+      { threshold: 50, label: 'DEVASTATED', color: '#fb923c' },
+      { threshold: 25, label: 'DAMAGED', color: '#fbbf24' },
+    ];
+    const hit = milestones.find((m) => pct >= m.threshold);
+    if (hit && hit.threshold > lastMilestoneRef.current) {
+      lastMilestoneRef.current = hit.threshold;
+      setMilestoneToast({ pct: hit.threshold, label: hit.label, color: hit.color });
+      const timer = window.setTimeout(() => {
+        setMilestoneToast((prev) => (prev?.pct === hit.threshold ? null : prev));
+      }, 2400);
+      return () => window.clearTimeout(timer);
+    }
+  }, [hud.destructionPct]);
 
   const pageSpells = getSpellsForPage(hud.hotbarPage);
   const activeSpell = getSpellById(hud.activeSpellId);
@@ -95,6 +121,39 @@ export function GlassHUD({
             background: 'radial-gradient(circle, transparent 48%, rgba(244,63,94,0.75) 100%)',
           }}
         />
+      )}
+
+      {/* 100% Annihilation Slow-Motion Cinematic Letterbox & Pulse */}
+      {hud.annihilationProgress > 0 && (
+        <div className="pointer-events-none fixed inset-0 z-30" aria-live="polite">
+          <div
+            className="absolute inset-0"
+            style={{
+              opacity: Math.sin(hud.annihilationProgress * Math.PI) * 0.7,
+              background:
+                'radial-gradient(circle, transparent 44%, rgba(244,63,94,0.48) 84%, rgba(15,23,42,0.88) 100%)',
+            }}
+          />
+          <div
+            className="absolute top-0 right-0 left-0 bg-slate-950/90 transition-all duration-150"
+            style={{ height: `${Math.round(Math.sin(hud.annihilationProgress * Math.PI) * 62)}px` }}
+          />
+          <div
+            className="absolute right-0 bottom-0 left-0 bg-slate-950/90 transition-all duration-150"
+            style={{ height: `${Math.round(Math.sin(hud.annihilationProgress * Math.PI) * 62)}px` }}
+          />
+          <div className="absolute left-1/2 top-[22%] -translate-x-1/2 text-center">
+            <div
+              className="font-display text-3xl font-black tracking-[0.28em] text-amber-100 sm:text-5xl"
+              style={{
+                opacity: Math.min(1, Math.sin(hud.annihilationProgress * Math.PI) * 1.45),
+                textShadow: '0 0 28px rgba(244,63,94,0.85), 0 4px 16px rgba(0,0,0,0.9)',
+              }}
+            >
+              100% ANNIHILATED
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Floating 3D-Projected Damage Numbers */}
@@ -116,17 +175,17 @@ export function GlassHUD({
       </div>
 
       {/* Top Row */}
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex items-start justify-between gap-2.5">
         {/* Top-Left: Frosted Glass Emblem + HP/Aura Bars + Pill Readout */}
-        <div className="relative flex items-start gap-2.5">
+        <div className="relative flex min-w-0 items-start gap-2">
           <div className="relative z-10 shrink-0 drop-shadow-[0_6px_18px_rgba(0,0,0,0.55)]">
-            <ArcanaCrestSvg className="h-14 w-14 sm:h-16 sm:w-16" />
+            <ArcanaCrestSvg className="h-12 w-12 sm:h-14 sm:w-14" />
           </div>
 
-          <div className="mt-1 flex flex-col gap-1.5">
+          <div className="mt-0.5 flex flex-col gap-1.5">
             {/* Frosted HP Bar */}
             <div
-              className="relative h-4 w-[184px] overflow-hidden rounded-full border border-white/20 bg-slate-950/50 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_4px_16px_rgba(0,0,0,0.38)] sm:w-[238px]"
+              className="relative h-4 w-[164px] overflow-hidden rounded-full border border-white/20 bg-slate-950/50 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_4px_16px_rgba(0,0,0,0.38)] sm:w-[196px]"
             >
               <div
                 className="h-full origin-left rounded-full transition-transform duration-150"
@@ -142,7 +201,7 @@ export function GlassHUD({
 
             {/* Frosted Aura Bar with dynamic active-spell neon edge */}
             <div
-              className="relative h-3.5 w-[160px] overflow-hidden rounded-full border bg-slate-950/50 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_4px_14px_rgba(0,0,0,0.35)] transition-colors duration-200 sm:w-[208px]"
+              className="relative h-3.5 w-[148px] overflow-hidden rounded-full border bg-slate-950/50 backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_4px_14px_rgba(0,0,0,0.35)] transition-colors duration-200 sm:w-[176px]"
               style={{
                 borderColor: `${activeSpell.color}66`,
                 boxShadow: `inset 0 1px 0 rgba(255,255,255,0.22), 0 0 14px ${activeSpell.color}33`,
@@ -160,56 +219,91 @@ export function GlassHUD({
               </span>
             </div>
 
-            {/* Sleek Frosted-Glass Pill: Elemental pips + Pillars / Score / Combo */}
-            <div
-              className={`mt-0.5 inline-flex w-fit flex-wrap items-center gap-2.5 px-3 py-1 text-[11px] font-semibold ${GLASS_PILL}`}
-              style={{ borderColor: `${activeSpell.color}40` }}
-            >
-              <div className="flex items-center gap-1.5" aria-hidden="true">
-                {pageSpells.map((sp) => {
-                  const active = sp.id === hud.activeSpellId;
-                  const ready = (hud.cooldowns[sp.id] ?? 0) <= 0.05;
-                  return (
-                    <span
-                      key={sp.id}
-                      className="block h-2 w-2 rotate-45 border transition-all duration-150"
-                      style={{
-                        borderColor: active ? '#ffffff' : ready ? sp.color : 'rgba(255,255,255,0.28)',
-                        backgroundColor: active ? sp.color : ready ? `${sp.color}66` : 'rgba(15,23,42,0.75)',
-                        boxShadow: active ? `0 0 8px ${sp.color}` : 'none',
-                        transform: active ? 'rotate(45deg) scale(1.2)' : 'rotate(45deg)',
-                      }}
+            {/* Sleek Frosted-Glass Pill: Elemental pips + Pillars / Score + adjacent non-wrapping Combo badge */}
+            <div className="mt-0.5 flex flex-nowrap items-center gap-2">
+              <div
+                className={`inline-flex w-fit flex-nowrap items-center gap-2.5 whitespace-nowrap px-3 py-1 text-[11px] font-semibold ${GLASS_PILL}`}
+                style={{ borderColor: `${activeSpell.color}40` }}
+              >
+                <div className="flex items-center gap-1.5" aria-hidden="true">
+                  {pageSpells.map((sp) => {
+                    const active = sp.id === hud.activeSpellId;
+                    const ready = (hud.cooldowns[sp.id] ?? 0) <= 0.05;
+                    return (
+                      <span
+                        key={sp.id}
+                        className="block h-2 w-2 rotate-45 border transition-all duration-150"
+                        style={{
+                          borderColor: active ? '#ffffff' : ready ? sp.color : 'rgba(255,255,255,0.28)',
+                          backgroundColor: active ? sp.color : ready ? `${sp.color}66` : 'rgba(15,23,42,0.75)',
+                          boxShadow: active ? `0 0 8px ${sp.color}` : 'none',
+                          transform: active ? 'rotate(45deg) scale(1.2)' : 'rotate(45deg)',
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+
+                <span className="h-3 w-px bg-white/15" aria-hidden="true" />
+
+                <div className="flex items-center gap-2" title="Arena destruction progress">
+                  <div className="relative h-2 w-16 overflow-hidden rounded-full border border-white/15 bg-slate-950/80">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ease-out ${
+                        hud.destructionPct >= 100
+                          ? 'animate-pulse bg-gradient-to-r from-amber-300 via-rose-500 to-red-500'
+                          : 'bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(0, hud.destructionPct))}%` }}
                     />
-                  );
-                })}
+                  </div>
+                  <span
+                    className={`font-mono-hud text-[10px] font-bold tabular-nums ${
+                      hud.destructionPct >= 100
+                        ? 'text-rose-300'
+                        : hud.destructionPct >= 50
+                          ? 'text-orange-200'
+                          : 'text-slate-100'
+                    }`}
+                  >
+                    {hud.destructionPct}%
+                  </span>
+                  <span className="font-mono-hud text-[10px] text-slate-300/80 tabular-nums">
+                    {hud.pillarsRemaining}/{hud.totalPillars}
+                  </span>
+                  <span className="text-white/30">·</span>
+                  <span className="font-mono-hud text-[10px] text-amber-200 tabular-nums">{hud.score}</span>
+                </div>
               </div>
 
-              <span className="h-3 w-px bg-white/15" aria-hidden="true" />
-
-              <span className="font-mono-hud text-[10px] text-slate-100">
-                {hud.pillarsRemaining}/{hud.totalPillars}{' '}
-                {hud.worldId === 'shibuya'
-                  ? 'Structures'
-                  : hud.worldId === 'celestial'
-                    ? 'Shrines'
-                    : 'Pillars'}
-                <span className="mx-1.5 text-white/35">·</span>
-                <span className="text-amber-200">{hud.score}</span>
-              </span>
-
               {hud.comboCount > 0 && (
-                <>
-                  <span className="h-3 w-px bg-white/15" aria-hidden="true" />
+                <div
+                  className={`inline-flex items-center whitespace-nowrap px-2.5 py-1 text-xs font-bold leading-none ${GLASS_PILL}`}
+                  style={{
+                    borderColor: `${activeSpell.color}66`,
+                    color: activeSpell.color,
+                    textShadow: `0 0 10px ${activeSpell.color}88`,
+                  }}
+                >
+                  <span className="font-display">{hud.comboRank} {hud.comboCount}x</span>
+                </div>
+              )}
+
+              {hud.stormIntensity >= 0.2 && (
+                <div
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1 text-[10px] font-bold tracking-wider leading-none ${GLASS_PILL}`}
+                  style={{
+                    borderColor: hud.stormIntensity >= 0.7 ? 'rgba(251,113,133,0.65)' : 'rgba(125,211,252,0.55)',
+                    color: hud.stormIntensity >= 0.7 ? '#fecdd3' : '#bae6fd',
+                  }}
+                >
                   <span
-                    className="font-display text-xs font-bold leading-none"
-                    style={{
-                      color: activeSpell.color,
-                      textShadow: `0 0 10px ${activeSpell.color}88`,
-                    }}
-                  >
-                    {hud.comboRank} {hud.comboCount}x
+                    className={`h-1.5 w-1.5 rounded-full ${hud.stormIntensity >= 0.7 ? 'animate-pulse bg-rose-400' : 'bg-sky-300'}`}
+                  />
+                  <span className="font-mono-hud">
+                    {hud.stormIntensity >= 0.7 ? 'TEMPEST' : hud.stormIntensity >= 0.42 ? 'STORM II' : 'STORM I'}
                   </span>
-                </>
+                </div>
               )}
             </div>
           </div>
@@ -303,8 +397,8 @@ export function GlassHUD({
         </div>
 
         {/* Top-Right: Frosted Glass Utility Controls */}
-        <div className="pointer-events-auto flex flex-col items-end gap-1.5">
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
+        <div className="pointer-events-auto flex shrink-0 flex-col items-end gap-1.5">
+          <div className="flex flex-nowrap items-center justify-end gap-1.5">
           <button
             type="button"
             tabIndex={-1}
@@ -345,10 +439,10 @@ export function GlassHUD({
               onToggleCameraMode();
             }}
             aria-label="Toggle camera perspective (V)"
-            className={`flex h-9 items-center gap-1.5 px-3 text-xs font-medium text-slate-100 transition-colors hover:border-sky-300/60 hover:text-sky-200 whitespace-nowrap ${GLASS_PILL}`}
+            className={`flex h-9 items-center gap-1.5 px-2.5 text-xs font-medium text-slate-100 transition-colors hover:border-sky-300/60 hover:text-sky-200 whitespace-nowrap ${GLASS_PILL}`}
           >
             <Eye className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{hud.cameraMode === 'first' ? '1st View' : '3rd View'}</span>
+            <span className="hidden 2xl:inline">{hud.cameraMode === 'first' ? '1st View' : '3rd View'}</span>
             <span className="font-mono-hud text-[10px] text-slate-300/75">V</span>
           </button>
 
@@ -360,10 +454,10 @@ export function GlassHUD({
               onResetArena();
             }}
             aria-label="Reset Arena (R)"
-            className={`flex h-9 items-center gap-1.5 px-3 text-xs font-medium text-slate-100 transition-colors hover:border-amber-300/60 hover:text-amber-200 whitespace-nowrap ${GLASS_PILL}`}
+            className={`flex h-9 items-center gap-1.5 px-2.5 text-xs font-medium text-slate-100 transition-colors hover:border-amber-300/60 hover:text-amber-200 whitespace-nowrap ${GLASS_PILL}`}
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Reset</span>
+            <span className="hidden 2xl:inline">Reset</span>
             <span className="font-mono-hud text-[10px] text-slate-300/75">R</span>
           </button>
 
@@ -375,11 +469,11 @@ export function GlassHUD({
               onOpenGuide();
             }}
             aria-label="Open Gesture Guide (Tab)"
-            className={`flex h-9 items-center gap-1.5 px-3 text-xs font-medium text-slate-100 transition-colors hover:border-sky-300/60 hover:text-sky-200 whitespace-nowrap ${GLASS_PILL}`}
+            className={`flex h-9 items-center gap-1.5 px-2.5 text-xs font-medium text-slate-100 transition-colors hover:border-sky-300/60 hover:text-sky-200 whitespace-nowrap ${GLASS_PILL}`}
           >
             <BookOpen className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">Guide</span>
-            <span className="font-mono-hud hidden md:inline text-[10px] text-slate-300/75">Tab</span>
+            <span className="hidden 2xl:inline">Guide</span>
+            <span className="font-mono-hud hidden 2xl:inline text-[10px] text-slate-300/75">Tab</span>
           </button>
 
           <button
@@ -433,6 +527,37 @@ export function GlassHUD({
           )}
         </div>
       </div>
+
+      {/* Arena Destruction Milestone Toast */}
+      {milestoneToast && (
+        <div
+          className="pointer-events-none fixed left-1/2 top-[118px] z-25 -translate-x-1/2 animate-pulse"
+          role="status"
+          aria-live="polite"
+        >
+          <div
+            className={`flex items-center gap-2.5 whitespace-nowrap px-4 py-1.5 ${GLASS_PILL}`}
+            style={{
+              borderColor: `${milestoneToast.color}88`,
+              boxShadow: `0 0 26px ${milestoneToast.color}55, inset 0 1px 0 rgba(255,255,255,0.28)`,
+            }}
+          >
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ backgroundColor: milestoneToast.color, boxShadow: `0 0 8px ${milestoneToast.color}` }}
+            />
+            <span className="font-mono-hud text-xs font-bold tabular-nums text-white">
+              {milestoneToast.pct}%
+            </span>
+            <span
+              className="font-display text-xs font-extrabold tracking-[0.2em]"
+              style={{ color: milestoneToast.color }}
+            >
+              {milestoneToast.label}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Floating Glassmorphic Boss Health Bar (Top-Center beneath controls) */}
       {hud.boss && hud.gameMode === 'campaign' && hud.boss.alive && (
