@@ -458,7 +458,8 @@ export class DestructionSystem {
   private smokeCursor = 0;
   private windmillSails: THREE.Object3D | null = null;
   private watchtowerBanner: THREE.Object3D | null = null;
-  private readonly smokeTex: THREE.CanvasTexture;
+  private smokeTex: THREE.Texture;
+  private smokeTexExternal: THREE.Texture | null = null;
   private readonly craterTex: THREE.CanvasTexture;
   private readonly craterGeo: THREE.PlaneGeometry;
   private readonly craterRingGeo: THREE.RingGeometry;
@@ -495,6 +496,20 @@ export class DestructionSystem {
     this.sharedBoulderGeo = new THREE.DodecahedronGeometry(0.5, 1);
     this.sharedMossGeo = new THREE.DodecahedronGeometry(0.65, 1);
     this.smokeTex = createSmokePlumeTexture();
+    const smokeLoader = new THREE.TextureLoader();
+    const baseUrl = import.meta.env.BASE_URL || '/';
+    smokeLoader.load(
+      `${baseUrl}assets/vfx/smoke_puff.png`,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        this.smokeTexExternal = tex;
+        this.smokeTex = tex;
+      },
+      undefined,
+      () => {
+        // Fallback CanvasTexture stays active
+      },
+    );
     this.craterTex = createCraterDecalTexture();
     this.craterGeo = new THREE.PlaneGeometry(1, 1);
     this.craterGeo.rotateX(-Math.PI / 2);
@@ -1932,7 +1947,7 @@ export class DestructionSystem {
       d.vrx = (Math.random() - 0.5) * 9;
       d.vry = (Math.random() - 0.5) * 9;
       d.vrz = (Math.random() - 0.5) * 9;
-      d.scale = 0.45 + Math.random() * 0.95;
+      d.scale = 0.28 + Math.random() * 0.56;
       d.life = 0;
       d.maxLife = 7.5 + Math.random() * 4;
     }
@@ -1943,10 +1958,11 @@ export class DestructionSystem {
     for (let i = 0; i < count; i++) {
       const mat = new THREE.SpriteMaterial({
         map: this.smokeTex,
-        color: this.currentWorld === 'shibuya' ? 0x94a3b8 : 0xd6cfc0,
+        color: this.currentWorld === 'shibuya' ? 0x64748b : 0xbcb3a3,
         transparent: true,
-        opacity: 0.68,
+        opacity: 0.72,
         depthWrite: false,
+        rotation: Math.random() * Math.PI * 2,
       });
       const sprite = new THREE.Sprite(mat);
       sprite.position.set(
@@ -2289,6 +2305,7 @@ export class DestructionSystem {
 
   public dispose(): void {
     this.clearBiomeProps();
+    this.smokeTexExternal?.dispose();
     for (const d of this.disposables) d.dispose();
   }
 }

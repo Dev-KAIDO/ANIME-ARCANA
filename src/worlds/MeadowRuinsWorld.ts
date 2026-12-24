@@ -166,9 +166,9 @@ function createCurvedGrassClumpGeometry(): THREE.BufferGeometry {
     const yaw = bladeAngles[b] + (b % 2) * 0.14;
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
-    const h = 0.58 + (b === 1 ? 0.12 : b === 2 ? -0.06 : 0);
-    const wBase = 0.14;
-    const bend = 0.22 + (b % 2) * 0.08;
+    const h = 0.34 + (b === 1 ? 0.08 : b === 2 ? -0.04 : 0);
+    const wBase = 0.068;
+    const bend = 0.16 + (b % 2) * 0.06;
     const offsetX = cosY * 0.055;
     const offsetZ = sinY * 0.055;
 
@@ -642,14 +642,14 @@ export class MeadowRuinsWorld implements ArcanaWorld {
         varying float vGust;
         varying vec3 vColor;
         void main() {
-          // Seamless valley blend: shaded emerald base matching ground -> warm golden-green sunlit tip
-          vec3 base = vColor * 0.78;
-          vec3 mid = vColor * 1.06 + vec3(0.02, 0.05, 0.01);
-          vec3 tip = vColor * 1.24 + vec3(0.10, 0.11, 0.01);
+          // Seamless valley blend: deep mossy base -> sunlit emerald mid -> soft golden-green tip
+          vec3 base = vColor * 0.68;
+          vec3 mid = vColor * 0.96 + vec3(0.01, 0.03, 0.0);
+          vec3 tip = vColor * 1.16 + vec3(0.05, 0.07, 0.0);
           vec3 col = mix(base, mid, smoothstep(0.0, 0.52, vHeight));
           col = mix(col, tip, smoothstep(0.48, 1.0, vHeight));
-          // Sweeping anime sunlight sheen across wind crests
-          col += vec3(0.11, 0.13, 0.02) * smoothstep(0.55, 0.98, vGust) * vHeight;
+          // Subtle rolling sunlight breeze sheen
+          col += vec3(0.06, 0.08, 0.01) * smoothstep(0.58, 0.98, vGust) * vHeight;
           col = mix(col, col * vec3(0.55, 0.15, 0.22), uDomainDarkness * 0.85);
           gl_FragColor = vec4(col, 1.0);
         }
@@ -677,7 +677,7 @@ export class MeadowRuinsWorld implements ArcanaWorld {
   }
 
   private buildGrassInstances(quality: QualityLevel): THREE.InstancedMesh {
-    const count = quality === 'high' ? 6800 : quality === 'medium' ? 4600 : 1800;
+    const count = quality === 'high' ? 8500 : quality === 'medium' ? 5600 : 2200;
     const clumpGeo = createCurvedGrassClumpGeometry();
 
     const mesh = new THREE.InstancedMesh(clumpGeo, this.grassMat, count);
@@ -699,17 +699,17 @@ export class MeadowRuinsWorld implements ArcanaWorld {
 
       dummy.position.set(x, y - 0.05, z);
       dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
-      const s = 0.78 + Math.random() * 0.72;
-      dummy.scale.set(s * (0.95 + Math.random() * 0.3), s * (0.72 + Math.random() * 0.42), s * (0.95 + Math.random() * 0.3));
+      const s = 0.72 + Math.random() * 0.52;
+      dummy.scale.set(s * (0.95 + Math.random() * 0.25), s * (0.68 + Math.random() * 0.36), s * (0.95 + Math.random() * 0.25));
       dummy.updateMatrix();
       mesh.setMatrixAt(placed, dummy.matrix);
 
-      // Rich Ghibli sunlit meadow palette with subtle golden & emerald patches
+      // Cohesive lush sunlit emerald-to-meadow valley palette (matches terrain smoothly!)
       const patch = Math.sin(x * 0.14) * Math.cos(z * 0.12);
       color.setHSL(
-        0.265 + patch * 0.025 + (Math.random() - 0.5) * 0.02,
-        0.48 + Math.random() * 0.12,
-        0.37 + patch * 0.04 + Math.random() * 0.06,
+        0.275 + patch * 0.02 + (Math.random() - 0.5) * 0.015,
+        0.44 + Math.random() * 0.1,
+        0.31 + patch * 0.035 + Math.random() * 0.045,
       );
       mesh.setColorAt(placed, color);
       placed++;

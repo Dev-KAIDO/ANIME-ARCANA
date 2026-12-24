@@ -71,29 +71,58 @@ export function AnimeImpactOverlay({ event }: AnimeImpactOverlayProps) {
             <circle cx="1312" cy="652" r="9" />
           </g>
 
-          {/* Giant Animated Neon Line-Art Fox Hand Seal */}
-          <g
-            transform="translate(720,455)"
-            fill="none"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            {/* Outer glowing ritual halo */}
-            <circle r="218" stroke="#ff2a55" strokeWidth="2.5" opacity="0.5" strokeDasharray="18 10" />
-            <circle r="196" stroke="#fbcfe8" strokeWidth="1.5" opacity="0.45" />
-            {/* Stylized Kitsune Fox Hand-Sign Silhouette (pink-white neon brush stroke) */}
-            <path
-              d="M-66,118 L-74,-16 L-112,-142 Q-92,-162 -76,-132 L-42,-36 L-12,-42 L0,-16 L12,-42 L42,-36 L76,-132 Q92,-162 112,-142 L74,-16 L66,118 M-52,32 Q0,-6 52,32 M-34,12 L-10,44 L10,44 L34,12"
-              stroke="#ff2a55"
-              strokeWidth="12"
-              opacity="0.48"
-              style={{ filter: 'blur(6px)' }}
-            />
-            <path
-              d="M-66,118 L-74,-16 L-112,-142 Q-92,-162 -76,-132 L-42,-36 L-12,-42 L0,-16 L12,-42 L42,-36 L76,-132 Q92,-162 112,-142 L74,-16 L66,118 M-52,32 Q0,-6 52,32 M-34,12 L-10,44 L10,44 L34,12"
-              stroke="#fff1f2"
-              strokeWidth="4.2"
-            />
+          {/* Giant Animated Neon Line-Art Kitsune Fox Hand Seal (side-profile anime brushwork) */}
+          <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+            {/* Background arcane summoning chains framing the target */}
+            <g opacity="0.5" stroke="#ff6b8b" strokeWidth="2.5">
+              <ellipse cx="720" cy="185" rx="180" ry="28" strokeDasharray="16 10" />
+              <line x1="590" y1="185" x2="590" y2="540" strokeDasharray="14 8" />
+              <line x1="665" y1="205" x2="665" y2="560" strokeDasharray="10 8" />
+              <line x1="775" y1="205" x2="775" y2="560" strokeDasharray="10 8" />
+              <line x1="850" y1="185" x2="850" y2="540" strokeDasharray="14 8" />
+            </g>
+
+            {/* Asymmetric Neon Fox Hand-Sign Silhouette */}
+            <g transform="translate(700,455) scale(1.18)">
+              {/* Soft outer crimson glow pass */}
+              <g stroke="#ff1e4d" strokeWidth="15" opacity="0.46" style={{ filter: 'blur(7px)' }}>
+                {/* Raised Index Ear */}
+                <path d="M-84,-68 L-152,-198 Q-148,-222 -124,-214 L-44,-82" />
+                {/* Raised Pinky Ear */}
+                <path d="M18,-96 L112,-242 Q132,-250 136,-222 L72,-54" />
+                {/* Snout (Middle + Ring + Thumb meeting left) */}
+                <path d="M-84,-68 L-198,-12 Q-238,14 -216,44 L-112,48 Q-68,52 -42,84" />
+                <path d="M-212,24 Q-146,16 -96,30" />
+                {/* Back of hand & arched palm & wrist */}
+                <path d="M72,-54 Q138,-14 148,54 Q150,126 112,172 L198,256" />
+                <path d="M-42,84 Q-24,148 34,174 L126,248" />
+              </g>
+              {/* Crisp offset cyan-pink chromatic edge */}
+              <g stroke="#38e8ff" strokeWidth="2.4" opacity="0.48" transform="translate(5,2)">
+                <path d="M-84,-68 L-152,-198 Q-148,-222 -124,-214 L-44,-82" />
+                <path d="M18,-96 L112,-242 Q132,-250 136,-222 L72,-54" />
+                <path d="M-84,-68 L-198,-12 Q-238,14 -216,44 L-112,48 Q-68,52 -42,84" />
+                <path d="M72,-54 Q138,-14 148,54 Q150,126 112,172 L198,256" />
+              </g>
+              {/* Blinding white-pink main brush contour */}
+              <g stroke="#fff1f2" strokeWidth="5.2">
+                <path d="M-84,-68 L-152,-198 Q-148,-222 -124,-214 L-44,-82" />
+                <path d="M-128,-192 L-72,-104" strokeWidth="2.8" opacity="0.8" />
+                <path d="M18,-96 L112,-242 Q132,-250 136,-222 L72,-54" />
+                <path d="M98,-204 L46,-98" strokeWidth="2.8" opacity="0.8" />
+                <path d="M-44,-82 Q-12,-102 18,-96" />
+                {/* Fox Snout */}
+                <path d="M-84,-68 L-198,-12 Q-238,14 -216,44 L-112,48 Q-68,52 -42,84" />
+                <path d="M-212,24 Q-146,16 -96,30" strokeWidth="3.6" />
+                <path d="M-182,4 C-166,-4 -152,-2 -136,4" strokeWidth="2.6" opacity="0.85" />
+                {/* Palm contour & knuckles */}
+                <path d="M72,-54 Q138,-14 148,54 Q150,126 112,172 L198,256" />
+                <path d="M-42,84 Q-24,148 34,174 L126,248" />
+                <path d="M-14,10 Q48,8 82,66 Q94,102 68,128" strokeWidth="3.2" opacity="0.85" />
+                {/* Nail/hatch accents */}
+                <path d="M-136,-162 L-120,-154 M96,-184 L82,-176 M-176,12 L-168,26" strokeWidth="2.4" opacity="0.9" />
+              </g>
+            </g>
           </g>
         </svg>
 
